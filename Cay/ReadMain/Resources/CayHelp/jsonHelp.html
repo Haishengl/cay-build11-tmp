@@ -1,0 +1,35 @@
+<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Cay JSON 帮助</title><style>
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:20px 24px;color:#1d1b18;background:#fffdf8;line-height:1.7;font-size:15px}
+h1{font-size:26px;margin:0 0 6px}h2{font-size:19px;margin:26px 0 8px;border-left:4px solid #2E977A;padding-left:9px}
+h3{font-size:16px;margin:18px 0 6px;color:#2E977A}
+code,pre{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+code{background:#EEF3EF;padding:2px 6px;border-radius:5px;color:#2E977A}
+pre{background:#F5F7F5;border:1px solid #DCE6DF;border-radius:10px;padding:12px 14px;overflow-x:auto;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px}
+th,td{border:1px solid #DCE6DF;padding:7px 10px;text-align:left;vertical-align:top}
+th{background:#EEF3EF;font-weight:600}
+.tag{display:inline-block;background:#2E977A;color:#fff;padding:2px 9px;border-radius:11px;font-size:12px;margin-right:6px}
+.note{background:#FFF7E6;border-left:4px solid #F0A63C;padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0}
+@media (prefers-color-scheme:dark){body{background:#14181C;color:#E8EDF2}code{background:#22302A;color:#7ED3A8}
+pre{background:#1A1F24;border-color:#2A3530}th{background:#1E2723}th,td{border-color:#2A3530}.note{background:#2A2416;border-color:#F0A63C}}
+</style></head><body>
+<h1>Cay JSON 帮助</h1>
+<p><span class='tag'>cay</span>用 <code>@json:</code> 前缀按 JSONPath 提取 JSON 数据。</p>
+<h2>1. 基本路径</h2>
+<table>
+<tr><th>写法</th><th>说明</th></tr>
+<tr><td><code>@json:$.data</code></td><td>取字段</td></tr>
+<tr><td><code>@json:$.data.list</code></td><td>嵌套字段</td></tr>
+<tr><td><code>@json:$.data.list[*]</code></td><td>数组全部元素</td></tr>
+<tr><td><code>@json:$.data.list[0]</code></td><td>数组第 0 项</td></tr>
+<tr><td><code>@json:$.data.list[0].title</code></td><td>数组元素字段</td></tr>
+<tr><td><code>@json:$..title</code></td><td>递归查找 title</td></tr>
+<tr><td><code>@json:$..book[*].name</code></td><td>递归 + 数组展开</td></tr>
+</table>
+<h2>2. 过滤器</h2>
+<pre>@json:$.list[?(@.type==1)].name
+@json:$.list[?(@.name~'小说')].id</pre>
+<h2>3. 配合回退</h2>
+<pre>@json:$.data.list[*].name || @json:$.result[*].title</pre>
+<div class='note'>当接口返回结构不稳定时，用 <code>||</code> 串联多条 JSONPath，引擎取第一个非空结果。</div>
+</body></html>

@@ -1,0 +1,82 @@
+<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Cay 规则帮助</title><style>
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:20px 24px;color:#1d1b18;background:#fffdf8;line-height:1.7;font-size:15px}
+h1{font-size:26px;margin:0 0 6px}h2{font-size:19px;margin:26px 0 8px;border-left:4px solid #2E977A;padding-left:9px}
+h3{font-size:16px;margin:18px 0 6px;color:#2E977A}
+code,pre{font-family:ui-monospace,Menlo,monospace;font-size:13px}
+code{background:#EEF3EF;padding:2px 6px;border-radius:5px;color:#2E977A}
+pre{background:#F5F7F5;border:1px solid #DCE6DF;border-radius:10px;padding:12px 14px;overflow-x:auto;white-space:pre-wrap}
+table{border-collapse:collapse;width:100%;margin:10px 0;font-size:14px}
+th,td{border:1px solid #DCE6DF;padding:7px 10px;text-align:left;vertical-align:top}
+th{background:#EEF3EF;font-weight:600}
+.tag{display:inline-block;background:#2E977A;color:#fff;padding:2px 9px;border-radius:11px;font-size:12px;margin-right:6px}
+.note{background:#FFF7E6;border-left:4px solid #F0A63C;padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0}
+@media (prefers-color-scheme:dark){body{background:#14181C;color:#E8EDF2}code{background:#22302A;color:#7ED3A8}
+pre{background:#1A1F24;border-color:#2A3530}th{background:#1E2723}th,td{border-color:#2A3530}.note{background:#2A2416;border-color:#F0A63C}}
+</style></head><body>
+<h1>Cay 规则帮助</h1>
+<p><span class='tag'>cay</span>Cay 书源规则采用 <code>@css:</code> / <code>@json:</code> / <code>@regex:</code> / <code>@js:</code> 前缀语法，
+支持 <code>||</code> 回退、<code>&amp;&amp;</code> 合并与模板插值。</p>
+
+<h2>1. 规则表达式</h2>
+<table>
+<tr><th>写法</th><th>说明</th><th>示例</th></tr>
+<tr><td><code>@css:选择器@方法</code></td><td>CSS 选择器提取</td><td><code>@css:.bookname a@text</code></td></tr>
+<tr><td><code>@css:选择器@属性</code></td><td>取标签属性</td><td><code>@css:meta[property="og:image"]@content</code></td></tr>
+<tr><td><code>@css:选择器@html</code></td><td>取内部 HTML</td><td><code>@css:.intro@html</code></td></tr>
+<tr><td><code>@json:路径</code></td><td>JSONPath 提取</td><td><code>@json:$.data.list[*]</code></td></tr>
+<tr><td><code>@regex:正则</code></td><td>正则提取</td><td><code>@regex:##(\d+)页##</code></td></tr>
+<tr><td><code>@js:代码</code></td><td>JS 求值</td><td><code>@js:return value.trim()</code></td></tr>
+<tr><td><code>||</code></td><td>回退：取第一个非空结果</td><td><code>@css:.name@text || @css:h1@text</code></td></tr>
+<tr><td><code>&amp;&amp;</code></td><td>合并：结果拼接</td><td><code>@css:.a@text &amp;&amp; @css:.b@text</code></td></tr>
+</table>
+
+<h2>2. 规则对象（后处理链）</h2>
+<p>规则也可以写成对象，执行顺序固定为 <code>rule</code> → <code>replace</code> → <code>join</code> → <code>js</code> → <code>prefix</code>/<code>suffix</code>：</p>
+<pre>{
+  "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+  "replace": [["^作者[：:]\\s*", ""], ["\\s+$", ""]],
+  "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+}</pre>
+
+<h2>3. 模板插值</h2>
+<table>
+<tr><th>变量</th><th>说明</th></tr>
+<tr><td><code>{{baseUrl}}</code></td><td>书源基准地址</td></tr>
+<tr><td><code>{{key|url}}</code></td><td>搜索关键词（URL 编码）</td></tr>
+<tr><td><code>{{page}}</code></td><td>页码</td></tr>
+<tr><td><code>{{book.url}}</code></td><td>书籍详情页 URL</td></tr>
+<tr><td><code>{{chapter.id}}</code></td><td>章节地址</td></tr>
+<tr><td><code>{{entry.xxx}}</code></td><td>发现页分类变量</td></tr>
+</table>
+
+<h2>4. 书源结构</h2>
+<pre>{
+  "cay": 1,
+  "id": "com.example.source",
+  "name": "示例书源",
+  "baseUrl": "https://example.com",
+  "group": "分组",
+  "enabled": true,
+  "headers": { "User-Agent": "..." },
+  "timeout": 20,
+  "script": "书源级 JS，初始化执行一次",
+  "search":  { "request": "/search?key={{key|url}}", "list": "@css:.bookinfo", "fields": { ... } },
+  "detail":  { "request": "{{book.url}}", "fields": { ... } },
+  "toc":     { "request": "{{book.url}}", "list": "@css:#list dd", "fields": { ... } },
+  "explore": [ { "title": "分类", "vars": { "path": "/sort/1/" }, "request": "...", "list": "...", "fields": { ... } } ],
+  "content": { "request": "{{chapter.id}}", "parse": "parseContent", "format": "html" },
+  "mediaType": "text"
+}</pre>
+
+<h2>5. 媒体类型 mediaType</h2>
+<table>
+<tr><th>值</th><th>bookSourceType</th><th>阅读器</th></tr>
+<tr><td><code>text</code></td><td>0</td><td>文本阅读器</td></tr>
+<tr><td><code>video</code></td><td>1</td><td>视频播放器</td></tr>
+<tr><td><code>comic</code></td><td>2</td><td>漫画阅读器（分页 / 条漫 / 双页）</td></tr>
+<tr><td><code>audio</code></td><td>3</td><td>听书 / 朗读</td></tr>
+</table>
+
+<div class='note'><b>命名规范：</b>Cay 只接受 cay 字段。含 <code>bookSourceName</code>、<code>bookSourceUrl</code>、
+<code>ruleSearch</code>、<code>ruleToc</code>、<code>ruleContent</code>、<code>searchUrl</code> 等旧字段的书源会被整份拒收。</div>
+</body></html>

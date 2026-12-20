@@ -1,0 +1,26 @@
+# 构建产物
+build/
+ipa/
+*.ipa
+*.app
+
+# 旧引擎产物：JVM 时代框架，Cay 已改纯原生引擎，不参与构建
+Frameworks/
+
+# WorkBuddy 本地数据
+.workbuddy/
+.workbuddy_recover_probe.txt
+
+# Xcode / macOS
+.DS_Store
+xcuserdata/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# 日志
+*.log
+
+# 迁移临时目录（底座搭建过程中的备份与引擎源留存）
+_old_cay_project/
+_cay_engine_src/

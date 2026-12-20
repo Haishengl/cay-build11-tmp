@@ -1,0 +1,448 @@
+:root {
+  --reader-font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --reader-font-size: 18px;
+  --reader-font-weight: 400;
+  --reader-line-height: 28px;
+  --reader-paragraph-spacing: 10px;
+  --reader-letter-spacing: 0px;
+  --reader-text-indent: 2em;
+  --reader-left-margin: 20px;
+  --reader-right-margin: 20px;
+  --reader-top-padding: calc(env(safe-area-inset-top) + 18px);
+  --reader-bottom-padding: calc(env(safe-area-inset-bottom) + 32px);
+  --reader-text-color: #222222;
+  --reader-background-color: transparent;
+  --reader-card-tint: rgba(0, 0, 0, 0.06);
+  --reader-card-line: rgba(0, 0, 0, 0.06);
+  --reader-muted: rgba(0, 0, 0, 0.52);
+  --reader-faint: rgba(0, 0, 0, 0.32);
+  --reader-align: justify;
+}
+
+html,
+body,
+#reader-root,
+#reader-root * {
+  overflow-anchor: none;
+}
+
+html {
+  min-height: 100%;
+  background: var(--reader-background-color);
+  color: var(--reader-text-color);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  min-height: 100%;
+  margin: 0;
+  background-color: var(--reader-background-color);
+  background-image: var(--reader-background-image, none);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  color: var(--reader-text-color);
+  font-family: var(--reader-font-family);
+  font-size: var(--reader-font-size);
+  font-weight: var(--reader-font-weight);
+  line-height: var(--reader-line-height);
+  letter-spacing: var(--reader-letter-spacing);
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#reader-root {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: var(--reader-top-padding)
+    var(--reader-right-margin)
+    var(--reader-bottom-padding)
+    var(--reader-left-margin);
+}
+
+.chapter-spacer {
+  display: block;
+  width: 100%;
+  pointer-events: none;
+}
+
+.chapter {
+  padding: 0 0 36px;
+}
+
+.chapter + .chapter {
+  padding-top: 18px;
+}
+
+.chapter-title {
+  margin: 0 0 28px;
+  color: var(--reader-text-color);
+  font-size: calc(var(--reader-font-size) * 1.18);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-align: start;
+}
+
+.chapter-title-html {
+  display: flow-root;
+  width: 100%;
+  contain: layout paint;
+}
+
+/* 标题资源就绪前整章不可见，但仍占位，滚动位置不变 */
+.chapter.chapter-assets-pending {
+  visibility: hidden;
+}
+
+.chapter-state {
+  margin: 44px 0;
+  color: var(--reader-muted);
+  font-size: calc(var(--reader-font-size) * 0.86);
+  line-height: 1.6;
+  text-align: center;
+  white-space: pre-wrap;
+}
+
+.para {
+  margin: 0 0 var(--reader-paragraph-spacing);
+  color: var(--reader-text-color);
+  font: inherit;
+  line-height: var(--reader-line-height);
+  letter-spacing: var(--reader-letter-spacing);
+  text-align: var(--reader-align);
+  text-indent: var(--reader-text-indent);
+  overflow-wrap: anywhere;
+}
+
+.para.image-only,
+.para.has-block-card {
+  text-indent: 0;
+}
+
+.hl {
+  font: inherit;
+  color: inherit;
+  line-height: inherit;
+}
+
+.reader-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 14px auto;
+  border-radius: 0;
+}
+
+.reader-img.inline {
+  display: inline-block;
+  max-height: 1.3em;
+  width: auto;
+  margin: 0 0.18em;
+  vertical-align: -0.18em;
+  border-radius: 3px;
+}
+
+.reader-text-image {
+  vertical-align: middle;
+}
+
+.comment-node {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.comment-bubble {
+  position: relative;
+  display: inline-block;
+  margin: 0 2px;
+  text-indent: 0;
+  color: var(--reader-text-color);
+  vertical-align: -0.18em;
+  line-height: 1;
+}
+
+.comment-bubble svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bubble-count {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  pointer-events: none;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+.comment-card {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  text-indent: 0;
+  background: var(--reader-card-tint);
+  border: 0;
+  color: var(--reader-text-color);
+  break-inside: avoid;
+  -webkit-column-break-inside: avoid;
+}
+
+.native-glass-cards .comment-glass-slot {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.hot-review-card {
+  padding: 10px 16px;
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.hot-review-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hot-review-badge {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #e64646;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+
+.hot-review-text {
+  min-width: 0;
+  color: color-mix(in srgb, var(--reader-text-color) 86%, transparent);
+  font-size: calc(var(--reader-font-size) * 0.65);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter-end-banner-card {
+  border-radius: 22px;
+  overflow: hidden;
+}
+
+.chapter-end-card,
+.author-say-card {
+  padding: 0;
+  border-radius: 24px;
+  overflow: hidden;
+}
+
+.chapter-end-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.chapter-end-title {
+  color: color-mix(in srgb, var(--reader-text-color) 62%, transparent);
+  font-size: calc(var(--reader-font-size) * 0.65);
+  font-weight: 600;
+}
+
+.chapter-end-count {
+  color: var(--reader-faint);
+  font-size: calc(var(--reader-font-size) * 0.58);
+}
+
+.chapter-end-empty {
+  display: block;
+  margin: 0 16px;
+  padding: 10px 0 14px;
+  border-top: 0.5px solid var(--reader-card-line);
+  color: var(--reader-muted);
+  font-size: calc(var(--reader-font-size) * 0.6);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.chapter-end-comment {
+  display: block;
+  margin: 0 16px;
+  padding: 11px 0;
+  border-top: 0.5px solid var(--reader-card-line);
+}
+
+.chapter-end-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 5px;
+}
+
+.chapter-end-name {
+  min-width: 0;
+  color: color-mix(in srgb, var(--reader-text-color) 56%, transparent);
+  font-size: calc(var(--reader-font-size) * 0.62);
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chapter-end-like {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--reader-text-color) 6%, transparent);
+  color: color-mix(in srgb, var(--reader-text-color) 42%, transparent);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.chapter-end-body {
+  display: -webkit-box;
+  color: color-mix(in srgb, var(--reader-text-color) 82%, transparent);
+  font-size: calc(var(--reader-font-size) * 0.62);
+  line-height: 1.45;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.author-say-card {
+  padding: 14px 16px;
+}
+
+.author-say-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.author-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.author-badge {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(0, 122, 255, 0.12);
+  color: #007aff;
+  font-size: calc(var(--reader-font-size) * 0.58);
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.author-name {
+  min-width: 0;
+  color: var(--reader-muted);
+  font-size: calc(var(--reader-font-size) * 0.6);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.author-body {
+  display: -webkit-box;
+  color: color-mix(in srgb, var(--reader-text-color) 84%, transparent);
+  font-size: calc(var(--reader-font-size) * 0.66);
+  line-height: 1.45;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.author-expect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.author-expect-label {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(230, 70, 70, 0.12);
+  color: #e64646;
+  font-size: calc(var(--reader-font-size) * 0.54);
+  font-weight: 700;
+}
+
+.author-expect-text {
+  min-width: 0;
+  color: var(--reader-faint);
+  font-size: calc(var(--reader-font-size) * 0.56);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-paged,
+.reader-paged body {
+  touch-action: manipulation;
+  overflow: hidden;
+  background: transparent;
+}
+
+.reader-paged #reader-root {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.paged-columns {
+  column-gap: 2px;
+  column-fill: auto;
+}
+
+/* :where 降低优先级，用户 CSS 中的 .para 写法可以覆盖 */
+:where(.paged-columns) .chapter,
+:where(.paged-columns) .para {
+  padding: 0;
+  orphans: 1;
+  widows: 1;
+}
+
+.paged-columns .reader-img {
+  max-height: calc(var(--paged-height) - 28px);
+  object-fit: contain;
+  break-inside: avoid;
+}
+
+.paged-columns .chapter-title,
+.paged-columns .chapter-title-html {
+  break-inside: avoid;
+}
+
+.paged-title-highlight .chapter-title {
+  color: var(--paged-highlight);
+}
+
+::highlight(reader-speech) {
+  color: var(--paged-highlight);
+}

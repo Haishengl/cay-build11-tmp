@@ -1,0 +1,108 @@
+name: Cay iOS 26 构建（Cay 引擎）
+
+# 触发：手动、或推送到 main
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    # macos-15 镜像自带 Xcode 26.x / iOS 26 SDK，原生 .glassEffect 可用。
+    # 不用 macos-26：那是很新的镜像，托管 runner 供给极少，私有仓库排队 15 分钟仍未调度。
+    runs-on: macos-15
+    timeout-minutes: 90
+    # 新推送自动取消旧的排队任务，避免白等
+    concurrency:
+      group: cay-ios26-build
+      cancel-in-progress: true
+
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 选择 Xcode 26.x
+        run: |
+          set -e
+          XCODE_PATH=""
+          for CAND in $(ls -d /Applications/Xcode*.app 2>/dev/null | grep -E 'Xcode[^/]*26'); do
+            XCODE_PATH="$CAND"; break
+          done
+          [ -n "$XCODE_PATH" ] || XCODE_PATH="$(xcode-select -p)"
+          sudo xcode-select -s "$XCODE_PATH"
+          echo "选用 Xcode: $XCODE_PATH"
+          xcodebuild -version
+          SDK_VER="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $SDK_VER"
+          MAJOR="${SDK_VER%%.*}"
+          if [ "$MAJOR" -lt 26 ] 2>/dev/null; then
+            echo "✗ SDK 为 $SDK_VER，低于 iOS 26，无法编译原生 .glassEffect"; exit 1
+          fi
+          echo "✓ SDK 满足 iOS 26+ 要求"
+
+      - name: 编译真机（arm64 / iOS 26）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Cay.xcodeproj \
+            -scheme Cay \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= \
+            build 2>&1 | tee build-ipa.log
+
+      - name: 打包 IPA（ad-hoc 签名，可直接安装）
+        run: |
+          set -euo pipefail
+          APP_PATH="$PWD/build/DerivedData/Build/Products/Release-iphoneos/Cay.app"
+          [ -d "$APP_PATH" ] || { echo "构建产物缺失: $APP_PATH"; exit 1; }
+
+          # ad-hoc 签名（无证书环境下也能装）
+          codesign --force --sign - --timestamp=none "$APP_PATH" 2>&1 | tee sign.log || true
+          codesign -v --verify --strict "$APP_PATH" && echo "✓ 签名校验通过" || echo "⚠ 签名校验未通过"
+
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist" 2>/dev/null || echo 1.0)"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist" 2>/dev/null || echo 1)"
+          IPA_NAME="Cay-${VERSION}-${BUILD}.ipa"
+
+          STAGING="$(mktemp -d)"
+          mkdir -p "$STAGING/Payload"
+          cp -R "$APP_PATH" "$STAGING/Payload/Cay.app"
+          ( cd "$STAGING" && zip -q -r "$GITHUB_WORKSPACE/$IPA_NAME" Payload )
+          echo "✓ IPA: $IPA_NAME"
+          ls -lh "$GITHUB_WORKSPACE/$IPA_NAME"
+
+          {
+            echo "IPA 产物："
+            ls -lh "$GITHUB_WORKSPACE/$IPA_NAME"
+            echo ""
+            echo "SDK / 编译器："
+            xcodebuild -version
+            echo ""
+            echo "版本：$VERSION ($BUILD)"
+          } > build-info.txt
+          cat build-info.txt
+
+      - name: 上传 IPA（ad-hoc 签名，可直接安装）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cay-iOS26-glass-IPA
+          path: |
+            Cay-*.ipa
+            build-info.txt
+          retention-days: 90
+
+      - name: 上传编译日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cay-build-logs
+          path: |
+            build-ipa.log
+            sign.log
+          retention-days: 30

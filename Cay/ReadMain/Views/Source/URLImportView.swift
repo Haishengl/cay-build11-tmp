@@ -1,0 +1,112 @@
+import SwiftUI
+
+// MARK: - URL导入视图
+struct URLImportView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(SourceService.self) private var sourceService
+    
+    let onSuccess: () -> Void
+    
+    @State private var urlText = ""
+    @State private var isImporting = false
+    @State private var resultMessage: String?
+    @State private var isSuccess = false
+    @State private var importTask: Task<Void, Never>?
+    
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("配置文件 URL")
+                        .font(.themed(.subheadline))
+                        .appThemeText(.secondary)
+                    TextField("输入配置文件链接地址", text: $urlText)
+                        .textFieldStyle(.roundedBorder)
+                        .autocapitalization(.none)
+                        .keyboardType(.URL)
+                        .submitLabel(.go)
+                        .onSubmit { if !urlText.isEmpty { performImport() } }
+                }
+                
+                if let msg = resultMessage {
+                    HStack {
+                        Image(systemName: isSuccess ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        Text(msg)
+                    }
+                    .font(.themed(.subheadline))
+                    .foregroundColor(isSuccess ? .green : .red)
+                }
+                
+                Button {
+                    performImport()
+                } label: {
+                    if isImporting {
+                        ProgressView()
+                    } else {
+                        Text("导入")
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(urlText.isEmpty || isImporting)
+                
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("URL导入")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        if let text = UIPasteboard.general.string {
+                            urlText = text
+                        }
+                    } label: {
+                        Label("粘贴", systemImage: "doc.on.clipboard")
+                    }
+                }
+            }
+        }
+        .onDisappear { importTask?.cancel() }
+    }
+    
+    private func performImport() {
+        guard let url = URL(string: urlText) else {
+            resultMessage = "无效的URL"
+            isSuccess = false
+            return
+        }
+        
+        isImporting = true
+        importTask?.cancel()
+        importTask = Task {
+            do {
+                let data = try await SmartImportService.fetchImportData(from: url)
+                if let json = String(data: data, encoding: .utf8) {
+                    if let result = await SmartImportService.smartImport(from: json) {
+                        resultMessage = result.message
+                        isSuccess = result.isSuccess
+                        if result.isSuccess {
+                            onSuccess()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                                dismiss()
+                            }
+                        }
+                    } else {
+                        resultMessage = "无法识别的数据格式（支持配置文件/朗读源/替换规则）"
+                        isSuccess = false
+                    }
+                }
+            } catch {
+                resultMessage = "网络请求失败"
+                isSuccess = false
+            }
+            isImporting = false
+        }
+    }
+}

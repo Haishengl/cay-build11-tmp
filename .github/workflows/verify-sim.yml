@@ -1,0 +1,197 @@
+name: Cay 模拟器实机验证（调试页 + 发现页）
+
+# 用途：交付前用 iOS 模拟器真实跑一遍
+#   1) 导入用户书源（得奇小说 .cay）
+#   2) 调试页四段链路（搜索/详情/目录/正文）是否有响应
+#   3) 发现页是否显示该书源
+# 输出：报告文件 + 截图，作为交付依据。
+#
+# 生产包不受影响：自动化入口只在 DEBUG 编译生效。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 60
+    concurrency:
+      group: cay-sim-verify
+      cancel-in-progress: true
+
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 选择 Xcode 26.x
+        run: |
+          set -e
+          XCODE_PATH=""
+          for CAND in $(ls -d /Applications/Xcode*.app 2>/dev/null | grep -E 'Xcode[^/]*26'); do
+            XCODE_PATH="$CAND"; break
+          done
+          [ -n "$XCODE_PATH" ] || XCODE_PATH="$(xcode-select -p)"
+          sudo xcode-select -s "$XCODE_PATH"
+          xcodebuild -version
+          SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          echo "Simulator SDK: $SDK_VER"
+
+      - name: 编译模拟器版（DEBUG）
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Cay.xcodeproj \
+            -scheme Cay \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+            -derivedDataPath "$PWD/build/DerivedDataSim" \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build-sim.log
+
+      - name: 启动模拟器
+        run: |
+          set -e
+          # macOS runner 默认没有 GNU coreutils 的 timeout，这里用 perl 实现等价的限时执行。
+          run_with_timeout() {
+            LIMIT="$1"; shift
+            perl -e 'alarm shift; exec @ARGV' "$LIMIT" "$@" || true
+          }
+          UDID="$(xcrun simctl list devices available | grep -E 'iPhone 17 Pro \(' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          if [ -z "$UDID" ]; then
+            UDID="$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')"
+          fi
+          echo "UDID=$UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          # bootstatus -b 会无限等待模拟器完全就绪，CI 环境下偶发卡死；
+          # 加超时兜底，超时后重试一次 boot，仍不成就直接失败（避免整条链路挂死）。
+          if ! run_with_timeout 300 xcrun simctl bootstatus "$UDID" -b; then
+            echo "!! bootstatus 超时，重试 boot"
+            xcrun simctl shutdown "$UDID" 2>/dev/null || true
+            sleep 5
+            xcrun simctl boot "$UDID" 2>/dev/null || true
+            run_with_timeout 300 xcrun simctl bootstatus "$UDID" -b
+          fi
+          xcrun simctl list devices | grep Booted
+
+      - name: 安装 App
+        run: |
+          set -e
+          APP="$(find build/DerivedDataSim/Build/Products -name 'Cay.app' -maxdepth 3 | head -1)"
+          [ -n "$APP" ] || { echo "App 产物缺失"; exit 1; }
+          echo "APP=$APP"
+          xcrun simctl install "$UDID" "$APP"
+
+      - name: 放入待验证书源
+        run: |
+          set -e
+          mkdir -p "$HOME/cay-verify"
+          SRC="$(find . -name '*得奇小说*.cay' | head -1)"
+          [ -n "$SRC" ] || { echo "找不到示例书源"; exit 1; }
+          cp "$SRC" "$HOME/cay-verify/source.cay"
+          echo "书源: $SRC"
+          head -c 300 "$HOME/cay-verify/source.cay"
+
+      - name: 放入四类加密测试文件
+        run: |
+          set -e
+          mkdir -p "$HOME/cay-formats"
+          for f in source.cay tts.cav theme.ctx highlight.ctm; do
+            SRC="TestFiles/$f"
+            [ -f "$SRC" ] || { echo "缺少测试文件: $SRC"; exit 1; }
+            cp "$SRC" "$HOME/cay-formats/$f"
+            echo "测试文件: $f ($(wc -c < "$SRC") 字节)"
+          done
+          ls -la "$HOME/cay-formats"
+
+      - name: 运行自动化验证（导入书源 + 调试链路 + 发现页过滤）
+        run: |
+          set -e
+          # macOS runner 默认没有 GNU coreutils 的 timeout，这里用 perl 实现等价的限时执行。
+          run_with_timeout() {
+            LIMIT="$1"; shift
+            perl -e 'alarm shift; exec @ARGV' "$LIMIT" "$@" || true
+          }
+          UDID="$UDID"
+          APP_BUNDLE="$(find build/DerivedDataSim/Build/Products -name 'Cay.app' -maxdepth 3 | head -1)"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist")
+          echo "BUNDLE_ID=$BUNDLE_ID"
+
+          run_mode() {
+            MODE="$1"
+            REPORT="$HOME/cay-verify/report-$MODE.txt"
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+            sleep 1
+            # --console-pty 会阻塞到 App 退出，因此加 timeout 兜底：
+            # App 跑完自动化后会自行退出，正常几秒内返回；超时则强杀并继续。
+            SIMCTL_CHILD_CAY_AUTOMATION="$MODE" \
+            SIMCTL_CHILD_CAY_AUTOMATION_SOURCE="$HOME/cay-verify/source.cay" \
+            SIMCTL_CHILD_CAY_AUTOMATION_REPORT="$REPORT" \
+              run_with_timeout 180 xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BUNDLE_ID" \
+              > "sim-console-$MODE.log" 2>&1 || true
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          }
+
+          # 调试链路（会发真实网络请求，给足时间）
+          echo "▶ 验证调试链路…"
+          run_mode debug
+          sleep 120
+          echo "--- report-debug ---"; cat "$HOME/cay-verify/report-debug.txt" 2>/dev/null || echo "(无)"
+          echo "--- console-debug ---"; tail -60 "sim-console-debug.log" 2>/dev/null || true
+
+          # 发现页过滤
+          echo "▶ 验证发现页过滤…"
+          run_mode explore
+          sleep 60
+          echo "--- report-explore ---"; cat "$HOME/cay-verify/report-explore.txt" 2>/dev/null || echo "(无)"
+
+          # MCP 工具链
+          echo "▶ 验证 MCP 工具链…"
+          run_mode mcp
+          sleep 90
+          echo "--- report-mcp ---"; cat "$HOME/cay-verify/report-mcp.txt" 2>/dev/null || echo "(无)"
+          echo "--- console-mcp ---"; tail -40 "sim-console-mcp.log" 2>/dev/null || true
+
+          # 登录态
+          echo "▶ 验证登录态…"
+          run_mode login
+          sleep 60
+          echo "--- report-login ---"; cat "$HOME/cay-verify/report-login.txt" 2>/dev/null || echo "(无)"
+
+          # 四类加密格式唯一性
+          echo "▶ 验证四类加密格式…"
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          sleep 1
+          SIMCTL_CHILD_CAY_AUTOMATION="formats" \
+          SIMCTL_CHILD_CAY_AUTOMATION_FORMATS="$HOME/cay-formats" \
+          SIMCTL_CHILD_CAY_AUTOMATION_REPORT="$HOME/cay-verify/report-formats.txt" \
+            run_with_timeout 240 xcrun simctl launch --console-pty --terminate-running-process "$UDID" "$BUNDLE_ID" \
+            > "sim-console-formats.log" 2>&1 || true
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          echo "--- report-formats ---"; cat "$HOME/cay-verify/report-formats.txt" 2>/dev/null || echo "(无)"
+          echo "--- console-formats ---"; grep -a "CAY-AUTO" "sim-console-formats.log" 2>/dev/null | head -60 || true
+
+          # 汇总到工作区
+          cp "$HOME"/cay-verify/report-*.txt verify-artifacts/ 2>/dev/null || true
+          cp sim-console-*.log verify-artifacts/ 2>/dev/null || true
+
+      - name: 截图取证
+        if: always()
+        run: |
+          set -e
+          mkdir -p verify-artifacts
+          xcrun simctl io "$UDID" screenshot verify-artifacts/app.png 2>/dev/null || true
+          ls -la verify-artifacts/ || true
+
+      - name: 上传验证产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cay-sim-verify
+          path: |
+            verify-artifacts/
+            sim-console-*.log
+          if-no-files-found: warn

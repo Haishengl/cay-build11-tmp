@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Cay 3.0 不再使用 iCloud 容器：备份统一走 WebDAV 网盘。
+	     ad-hoc 签名若携带 iCloud 容器声明，真机会直接拒绝安装，
+	     因此这里刻意保持为空 entitlements。 -->
+</dict>
+</plist>

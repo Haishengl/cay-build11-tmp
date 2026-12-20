@@ -1,0 +1,1033 @@
+[
+  {
+    "cay": 1,
+    "id": "com.deqixss.source",
+    "name": "H-得奇小说",
+    "baseUrl": "https://www.deqixss.com",
+    "group": "H",
+    "version": "1.0.0",
+    "author": "Cay 迁移",
+    "comment": "得奇小说网。\n域名：原源地址 www.deqixs.cc 现已 301 跳 https://www.deqixss.com（站点在多域名间轮换），本源直接使用可用域名 deqixss.com。\n搜索：/modules/article/search.php?searchkey={{key|url}}&searchtype=articlename。\n搜索限频：header 内固定 Cookie jieqiVisitTime=jieqiArticlesearchTime=0 绕过；同会话短间隔重复搜索仍可能返回空页。\n搜索唯一匹配时站点会 302 跳到详情页：本源 list 用 @css:.bookinfo（列表页每本一个、详情页整本一个），字段用 || 回退到详情页的 meta/h1.booktitle/.booktag/.bookintro/.bookchapter，因此这种情况会直接返回那一本。\n正文为 AJAX 动态加载：先 GET /scripts/chapter.js.php?aid&cid&referrer 取 chapterToken/timestamp/nonce，再 GET /modules/article/ajax2.php 取正文；ajax2.php 必须带 X-Requested-With 与 Referer(章节页)，否则报『非法访问来源』。已在 content.parse 的 JS 中复刻；aid/cid 直接从章节页里的 chapter.js.php 脚本地址解析，域名随页面自适应。\n广告净化：正文按 <br> 分行，逐行正则剔除站点注入的广告行（『这章没有结束，请点击下一页继续阅读！』『本章完』『速读谷』等），空行保留以维持分段；并修正站点写错的实体 &qt; → &quot;。\n目录：#list-chapterAll dd（详情页内含全部章节）。\nCay 限制：无 WebView 登录（本源自带 Cookie 即可，无需登录）；正文只取一次，站点正文为单页接口，无分页问题。",
+    "enabled": true,
+    "timeout": 20,
+    "headers": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+      "Cookie": "jieqiVisitTime=jieqiArticlesearchTime%3D0"
+    },
+    "script": "var DQ_BASE = 'https://www.deqixss.com';\n\n// 站点注入的广告行 / 站点自留标记（综合原 站点 规则与站点前端 CONFIG.FILTER_RULES）\nvar DQ_ADS = [\n  /这章没有结束[\\s\\S]{0,8}请点击下一页继续阅读/,\n  /本章未完[\\s\\S]{0,6}请翻页/,\n  /^[\\(（]?\\s*本章完\\s*[\\)）]?$/,\n  /更新不易.+?看最新/,\n  /更新不易/,\n  /最后一批邀请码.+?官方反馈群/,\n  /记住全网最快/,\n  /记住更新地址/,\n  /请记住[^，,。]{0,24}网站/,\n  /本书首发/,\n  /无错章节/,\n  /无乱序章节/,\n  /无错字/,\n  /速读谷/,\n  /速讀谷/,\n  /速[\\.\\s]*读[\\.\\s]*谷/i,\n  /shudugu/i,\n  /sudugu/i,\n  /笔趣阁/,\n  /biquge/i,\n  /必应搜索/,\n  /提供最快/,\n  /首发更新/,\n  /记一下我们域名/,\n  /提供给你无错/,\n  /德其小说网/,\n  /本章节未完.+?请订阅/,\n  /当&前@章#节.+?退&出%阅#读/\n];\n\nfunction dqBase() {\n  try {\n    if (cay.source && cay.source.baseUrl) return String(cay.source.baseUrl).replace(/\\/+$/, '');\n  } catch (e) {}\n  return DQ_BASE;\n}\n\nfunction dqHost(u) {\n  var m = String(u || '').match(/^https?:\\/\\/[^\\/]+/);\n  return m ? m[0] : dqBase();\n}\n\nfunction dqHeaders(extra) {\n  var h = {\n    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'\n  };\n  try {\n    if (cay.source && cay.source.headers) {\n      for (var k in cay.source.headers) h[k] = cay.source.headers[k];\n    }\n  } catch (e) {}\n  if (extra) { for (var ek in extra) h[ek] = extra[ek]; }\n  return h;\n}\n\nfunction dqAbs(u) {\n  u = String(u || '');\n  if (!u) return '';\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (u.charAt(0) === '/') return dqHost(dqBase()) + u;\n  return dqBase() + '/' + u;\n}\n\nfunction dqPlain(s) {\n  return String(s == null ? '' : s)\n    .replace(/<[^>]+>/g, '')\n    .replace(/&nbsp;/g, ' ')\n    .replace(/^\\s+|\\s+$/g, '');\n}\n\n// 按行剔除广告行；空行保留（分段靠 <br />），最后修正站点写错的实体 &qt;\nfunction dqClean(html) {\n  var parts = String(html == null ? '' : html).split(/<br\\s*\\/?>/i);\n  var out = [];\n  for (var i = 0; i < parts.length; i++) {\n    var ln = parts[i];\n    var p = dqPlain(ln);\n    var bad = false;\n    if (p.length > 0) {\n      for (var j = 0; j < DQ_ADS.length; j++) {\n        if (DQ_ADS[j].test(p)) { bad = true; break; }\n      }\n    }\n    if (!bad) out.push(ln);\n  }\n  return out.join('<br />').replace(/&qt;/g, '&quot;');\n}\n\n// 章节页 URL：优先用本次请求的 URL，退回 cay 上下文\nfunction dqChapterCtx(res) {\n  var list = [];\n  try { if (res && typeof res.url === 'string') list.push(res.url); } catch (e) {}\n  try { if (res && res.request && typeof res.request.url === 'string') list.push(res.request.url); } catch (e) {}\n  try { if (cay.chapter && cay.chapter.url) list.push(String(cay.chapter.url)); } catch (e) {}\n  try { if (cay.chapter && cay.chapter.id) list.push(String(cay.chapter.id)); } catch (e) {}\n  return list;\n}\n\nasync function dqParseContent(res) {\n  try {\n    var body = (typeof res === 'string') ? res : ((res && res.body != null) ? String(res.body) : '');\n    var ctxs = dqChapterCtx(res);\n    var chap = ctxs.length ? ctxs[0] : '';\n    var jsUrl = '', aid = '', cid = '';\n    cay.log('[得奇] 章节页长度=' + body.length + ' url=' + chap);\n\n    // 章节页里自带 <script src=\"/scripts/chapter.js.php?aid=..&cid=..&referrer=..\">\n    var m = body.match(/\\/scripts\\/chapter\\.js\\.php\\?[^\"'\\s>]+/);\n    if (m) jsUrl = dqAbs(m[0]);\n    if (jsUrl) {\n      var a = jsUrl.match(/[?&]aid=(\\d+)/);\n      var c = jsUrl.match(/[?&]cid=(\\d+)/);\n      var r = jsUrl.match(/[?&]referrer=([^&\\s\"']+)/);\n      if (a) aid = a[1];\n      if (c) cid = c[1];\n      if (r) { try { chap = decodeURIComponent(r[1]); } catch (e) { chap = r[1]; } }\n    }\n    if (!aid || !cid) {\n      for (var i = 0; i < ctxs.length; i++) {\n        var mm = ctxs[i].match(/\\/(\\d+)\\/(\\d+)\\.html/);\n        if (mm) { aid = aid || mm[1]; cid = cid || mm[2]; break; }\n      }\n    }\n    if (!aid || !cid) {\n      var msg = '[得奇] 无法定位 aid/cid，url=' + chap + ' body前120=' + body.slice(0, 120);\n      cay.log(msg);\n      return { text: msg };\n    }\n    if (!chap) chap = dqBase() + '/books/' + aid + '/' + cid + '.html';\n    if (!jsUrl) jsUrl = dqBase() + '/scripts/chapter.js.php?aid=' + aid + '&cid=' + cid + '&referrer=' + encodeURIComponent(chap);\n    cay.log('[得奇] 正文 aid=' + aid + ' cid=' + cid);\n\n    // ① 取 token / timestamp / nonce\n    var jsRes = await cay.get(jsUrl, { headers: dqHeaders({ 'Referer': chap }) });\n    var js = (typeof jsRes === 'string') ? jsRes : ((jsRes && jsRes.body != null) ? String(jsRes.body) : '');\n    var t = js.match(/chapterToken\\s*=\\s*'([^']+)'/);\n    var s = js.match(/timestamp\\s*=\\s*(\\d+)/);\n    var n = js.match(/nonce\\s*=\\s*'([^']+)'/);\n    if (!t || !s || !n) {\n      var tmsg = '[得奇] token 解析失败(status=' + (jsRes && jsRes.status) + ')：' + js.slice(0, 160);\n      cay.log(tmsg);\n      return { text: tmsg };\n    }\n\n    // ② 取正文（必须带 X-Requested-With 与 Referer，否则站点报非法来源）\n    var host = dqHost(jsUrl);\n    var api = host + '/modules/article/ajax2.php?aid=' + aid + '&cid=' + cid\n            + '&token=' + t[1] + '&timestamp=' + s[1] + '&nonce=' + n[1];\n    var r2 = await cay.get(api, { headers: dqHeaders({ 'X-Requested-With': 'XMLHttpRequest', 'Referer': chap }) });\n    var r2body = (typeof r2 === 'string') ? r2 : (r2 && r2.body != null ? r2.body : '');\n    var d = null;\n    try {\n      d = (typeof r2body === 'string') ? JSON.parse(r2body) : r2body;\n    } catch (e) {\n      var jmsg = '[得奇] ajax2 返回非 JSON(status=' + (r2 && r2.status) + ')：' + String(r2body).slice(0, 160);\n      cay.log(jmsg);\n      return { text: jmsg };\n    }\n    if (!d || d.status != 1) {\n      var emsg = '[得奇] 接口返回错误：' + (d ? d.message : 'empty');\n      cay.log(emsg);\n      return { text: emsg };\n    }\n    var html = (d.data && d.data.content != null) ? String(d.data.content) : '';\n    var cleaned = dqClean(html);\n    cay.log('[得奇] 正文清洗完成，字符数=' + cleaned.length);\n    return { text: cleaned };\n  } catch (e) {\n    var xmsg = '[得奇] 正文解析异常：' + e;\n    cay.log(xmsg);\n    return { text: xmsg };\n  }\n}",
+    "search": {
+      "request": "/modules/article/search.php?searchkey={{key|url}}&searchtype=articlename",
+      "list": "@css:.bookinfo",
+      "fields": {
+        "name": "@css:.bookname a@text || @css:.booktitle@text",
+        "author": {
+          "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+          "replace": [
+            [
+              "^作者[：:]\\s*",
+              ""
+            ],
+            [
+              "\\s+$",
+              ""
+            ]
+          ]
+        },
+        "url": {
+          "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+          "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+        },
+        "intro": {
+          "rule": "@css:.update@text || @css:.bookintro@text",
+          "replace": [
+            [
+              "^\\s*简介[：:]\\s*",
+              ""
+            ],
+            [
+              "\\s+$",
+              ""
+            ]
+          ]
+        },
+        "lastChapter": "@css:.cat a@text || @css:.bookchapter@text"
+      }
+    },
+    "explore": [
+      {
+        "title": "玄幻",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/1/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "都市",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/2/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "仙侠",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/3/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "历史",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/4/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "科幻",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/5/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "诸天无限",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/6/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "悬疑",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/7/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "体育",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/8/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "游戏",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/9/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "综合其他",
+        "group": "类型",
+        "vars": {
+          "path": "/sort/10/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "总点击榜",
+        "group": "排行",
+        "vars": {
+          "path": "/top/allvisit/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "月点击榜",
+        "group": "排行",
+        "vars": {
+          "path": "/top/monthvisit/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "周点击榜",
+        "group": "排行",
+        "vars": {
+          "path": "/top/weekvisit/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "总推荐榜",
+        "group": "排行",
+        "vars": {
+          "path": "/top/allvote/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "月推荐榜",
+        "group": "排行",
+        "vars": {
+          "path": "/top/monthvote/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "新书榜",
+        "group": "排行",
+        "vars": {
+          "path": "/top/newhot/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "最近更新",
+        "group": "排行",
+        "vars": {
+          "path": "/top/lastupdate/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      },
+      {
+        "title": "字数榜",
+        "group": "排行",
+        "vars": {
+          "path": "/top/size/"
+        },
+        "request": "{{baseUrl}}{{entry.path}}{{page}}.html",
+        "list": "@css:.bookinfo",
+        "fields": {
+          "name": "@css:.bookname a@text || @css:.booktitle@text",
+          "author": {
+            "rule": "@css:.bookname + .author@text || @css:.booktag a@text",
+            "replace": [
+              [
+                "^作者[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "url": {
+            "rule": "@css:.bookname a@href || @css:.bookchapter@href",
+            "js": "return String(value).replace(/\\/\\d+\\.html(\\?.*)?$/, '/')"
+          },
+          "intro": {
+            "rule": "@css:.update@text || @css:.bookintro@text",
+            "replace": [
+              [
+                "^\\s*简介[：:]\\s*",
+                ""
+              ],
+              [
+                "\\s+$",
+                ""
+              ]
+            ]
+          },
+          "lastChapter": "@css:.cat a@text || @css:.bookchapter@text",
+          "wordCount": {
+            "rule": "@css:.bookname + .author + .author@html",
+            "replace": [
+              [
+                "[^0-9]",
+                ""
+              ]
+            ]
+          }
+        }
+      }
+    ],
+    "detail": {
+      "request": "{{book.url}}",
+      "fields": {
+        "name": "@css:meta[property$=\"novel:book_name\"]@content",
+        "author": "@css:meta[property$=\"novel:author\"]@content",
+        "cover": "@css:meta[property=\"og:image\"]@content",
+        "intro": {
+          "rule": "@css:.bookintro@text || @css:meta[property=\"og:description\"]@content",
+          "replace": [
+            [
+              "^\\s+",
+              ""
+            ],
+            [
+              "\\s+$",
+              ""
+            ]
+          ]
+        },
+        "kind": "@css:meta[property$=\"novel:category\"]@content",
+        "status": "@css:meta[property$=\"novel:status\"]@content",
+        "lastChapter": "@css:meta[property$=\"latest_chapter_name\"]@content"
+      }
+    },
+    "toc": {
+      "request": "{{book.url}}",
+      "list": "@css:#list-chapterAll dd",
+      "fields": {
+        "title": "@css:a@text",
+        "id": "@css:a@href",
+        "url": "@css:a@href"
+      }
+    },
+    "content": {
+      "request": "{{chapter.id}}",
+      "parse": "dqParseContent",
+      "format": "html"
+    }
+  }
+]
