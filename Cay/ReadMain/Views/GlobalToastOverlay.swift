@@ -23,10 +23,6 @@ struct GlobalToastOverlay: View {
     @ViewBuilder
     private func toastCard(_ item: ToastItem) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: item.level.icon)
-                .foregroundStyle(item.level.tintColor)
-                .font(.body.weight(.semibold))
-
             Text(item.message)
                 .font(.subheadline)
                 .foregroundStyle(.white)
