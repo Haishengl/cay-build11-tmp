@@ -179,7 +179,13 @@ nonisolated final class CayWebViewLoginHost: NSObject, WebViewHost, @unchecked S
             if untilCookie == nil {
                 closeTapped()
             } else {
+                #if DEBUG
+                // 自动化取证时保留登录弹窗，由延迟轮询定时器触发关闭，便于截图
+                let cookieFirstDelay = Double(ProcessInfo.processInfo.environment["CAY_AUTOMATION_WEBVIEW_COOKIE_DELAY_MS"] ?? "") ?? 0
+                if cookieFirstDelay <= 0 { checkCookies() }
+                #else
                 checkCookies()
+                #endif
             }
         }
 
