@@ -212,16 +212,15 @@ jobs:
           xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
           sleep 1
           SIMCTL_CHILD_CAY_AUTOMATION=audit \
-          SIMCTL_CHILD_CAY_AUTOMATION_WEBVIEW_AUTO_CLOSE_MS=4000 \
-          SIMCTL_CHILD_CAY_AUTOMATION_WEBVIEW_COOKIE_DELAY_MS=2500 \
+          SIMCTL_CHILD_CAY_AUTOMATION_WEBVIEW_AUTO_CLOSE_MS=15000 \
+          SIMCTL_CHILD_CAY_AUTOMATION_WEBVIEW_COOKIE_DELAY_MS=12000 \
           SIMCTL_CHILD_CAY_AUTOMATION_REPORT="$HOME/cay-verify/report-audit.txt" \
             xcrun simctl launch "$UDID" "$BUNDLE_ID" > sim-console-audit.log 2>&1
-          # 等登录弹窗信号，截图取证
+          # 等登录弹窗信号，截图取证（simctl screenshot 本身耗时数秒，弹窗需保持足够久）
           for i in $(seq 1 60); do
             if grep -q "audit-webview-before" "$HOME/cay-verify/report-audit.txt" 2>/dev/null; then break; fi
             sleep 1
           done
-          sleep 1
           xcrun simctl io "$UDID" screenshot verify-artifacts/webview-login-dom.png
           for i in $(seq 1 40); do
             if grep -q "audit-done" "$HOME/cay-verify/report-audit.txt" 2>/dev/null; then break; fi

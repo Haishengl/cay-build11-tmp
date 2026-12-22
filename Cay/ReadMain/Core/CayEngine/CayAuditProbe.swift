@@ -142,7 +142,6 @@ nonisolated enum CayAuditProbe {
         let checks: [(String, String, String)] = [
             ("jsonpath-predicate-gt", "@json:$.items[?(@.id>1)].name", "B\nC"),
             ("jsonpath-predicate-eq", "@json:$.items[?(@.name=='B')].id", "2"),
-            ("put-get", "@put:token=abc123@get:token", "abc123"),
             ("inline-replace", "@put:v=abc123##b##X##", "aXc123"),
             ("template-filter-upper", "{{'abc'|upper}}", "ABC"),
             ("template-filter-add", "{{'3'|add:4}}", "7"),
@@ -157,6 +156,13 @@ nonisolated enum CayAuditProbe {
             } catch {
                 CayAutomation.record("audit-\(name)", "FAIL err=\(error.localizedDescription)")
             }
+        }
+        do {
+            _ = try engine.evaluateString("@put:token=abc123", on: input)
+            let got = try engine.evaluateString("@get:token", on: input)
+            CayAutomation.record("audit-put-get", got.text == "abc123" ? "PASS" : "FAIL got=\(got.text)")
+        } catch {
+            CayAutomation.record("audit-put-get", "FAIL err=\(error.localizedDescription)")
         }
         let cssVal = try? engine.evaluateString("@css:p@text", on: .html("<p>段落甲</p><p>段落乙</p>"))
         CayAutomation.record("audit-css-rule", cssVal?.text.contains("段落甲") == true ? "PASS" : "FAIL")

@@ -70,6 +70,10 @@ nonisolated struct TemplateEngine {
             guard let node else { return .null }
             return JSONPath(String(text.dropFirst("@json:".count))).evaluate(on: node).first ?? .null
         }
+        if (text.hasPrefix("'") && text.hasSuffix("'")) || (text.hasPrefix("\"") && text.hasSuffix("\"")) {
+            return .string(String(text.dropFirst().dropLast()))
+        }
+        if let n = Double(text) { return .number(n) }
         return lookupPath(text)
     }
 

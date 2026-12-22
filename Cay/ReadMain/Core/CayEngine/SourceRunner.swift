@@ -792,6 +792,10 @@ nonisolated final class SourceRunner: @unchecked Sendable {
                 ? ContentParser.fromHTML(text, paragraphBase: base, skipEmpty: skipEmpty, replace: replace)
                 : ContentParser.fromText(text, paragraphBase: base, skipEmpty: skipEmpty, replace: replace)
             return CayChapterContent(title: nil, paragraphs: paragraphs, authorNote: nil)
+        case .array(let items):
+            return CayChapterContent(title: nil,
+                                     paragraphs: ContentParser.fromExplicit(items, paragraphBase: base, skipEmpty: skipEmpty),
+                                     authorNote: nil)
         case .object(let obj):
             let title = obj["title"]?.stringValue
             let authorNote = obj["authorNote"]?.stringValue

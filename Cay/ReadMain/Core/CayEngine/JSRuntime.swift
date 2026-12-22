@@ -1523,6 +1523,15 @@ nonisolated final class JSRuntime: JSEvaluating {
         };
         const cay = {
             // ===== 统一 cay.* 命名空间，函数名与语义保持不变 =====
+            http: http,
+            cookies: cookies,
+            encoding: encoding,
+            crypto: crypto,
+            store: {
+                get: function (k) { return host("cay.store.get", String(k)); },
+                set: function (k, v) { return host("cay.store.set", String(k), v); },
+                remove: function (k) { return host("cay.store.remove", String(k)); }
+            },
             // --- 书源/搜索控制 ---
             searchBook: function (key, scope) { return host("cay.native.searchBook", String(key), scope === undefined ? null : String(scope)); },
             addBook: function (bookUrl) { return host("cay.native.addBook", String(bookUrl)); },
