@@ -548,11 +548,6 @@ struct HighlightBackgroundImageVisualEditor: View {
         )
     }
 
-    private func scaledTranslation(_ translation: CGSize, previewScale: CGFloat) -> CGSize {
-        let scale = max(previewScale, 0.01)
-        return CGSize(width: translation.width / scale, height: translation.height / scale)
-    }
-
     private func bounded(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
         let lowerBound = min(lower, upper)
         let upperBound = max(lower, upper)

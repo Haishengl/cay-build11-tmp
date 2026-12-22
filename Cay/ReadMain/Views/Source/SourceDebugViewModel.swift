@@ -195,15 +195,4 @@ final class SourceDebugViewModel {
             JSToastBridge.post(event.msg, isLong: true)
         }
     }
-
-    private func appendLocalMessage(_ msg: String, state: Int) {
-        nextLogId += 1
-        logs.append(DebugLogEntry(
-            id: nextLogId,
-            state: state,
-            elapsedMs: totalElapsedMs,
-            showTime: true,
-            msg: msg
-        ))
-    }
 }

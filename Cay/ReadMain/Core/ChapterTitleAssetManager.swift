@@ -275,11 +275,6 @@ final class ChapterTitleAssetManager {
         return .data
     }
 
-    private func isSupportedImage(data: Data, url: URL) -> Bool {
-        let type = contentType(for: url, data: data)
-        return type.conforms(to: .image)
-    }
-
     private func normalizedExtension(_ ext: String, fallback: String) -> String {
         let candidate = ext.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()

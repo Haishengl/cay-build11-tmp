@@ -304,13 +304,6 @@ extension SourceService {
         return error
     }
 
-    private func isCancellationError(_ error: Error) -> Bool {
-        let root = unwrappedParserError(error)
-        if root is CancellationError { return true }
-        if let urlError = root as? URLError, urlError.code == .cancelled { return true }
-        return false
-    }
-
     func classifyNetworkError(_ error: Error) -> AppError {
         let root = unwrappedParserError(error)
         if root is CancellationError { return .requestCancelled }

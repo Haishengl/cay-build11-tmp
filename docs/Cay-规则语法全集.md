@@ -54,7 +54,7 @@ Cay 有 **5 套互相独立、不能混用** 的规则体系：
 | `search` / `detail` / `toc` / `explore` / `content` | Operation | 五个采集操作 |
 | `login` | LoginSpec | 登录表单 |
 | `options` | [FormField] | 用户可配置项 |
-| `comments` | CommentSpec | 段评协议（**已定义，当前 UI 不展示**） |
+| `comments` | CommentSpec | 段评协议（6 项操作已接入 `SourceRunner`，阅读器段评页已展示） |
 | `meta` / `cursor` | — | 协议预留，当前不参与执行 |
 
 ### 1.3 Rule 的写法
@@ -85,10 +85,15 @@ Cay 有 **5 套互相独立、不能混用** 的规则体系：
 | `$` | 同上，省略写法 | `$.data.list[*]` |
 | `@regex:` | 正则，取第 1 捕获组；多匹配返回数组 | `@regex:<title>(.*?)</title>` |
 | `@js:` | JS 表达式，入参 `value, ctx, cay` | `@js:value.replace('连载','')` |
+| `@xpath:` | XPath 表达式（也支持 `/` 开头） | `@xpath://div[@class='title']/text()` |
+| `@put:名=表达式` | 把求值结果存入一次操作共享的变量表 | `@put:token=abc123` |
+| `@get:名` | 取回变量表里的值 | `@get:token` |
 | `{{ ... }}` | 模板字符串 | `{{baseUrl}}/search?q={{key\|url}}` |
 | 其它 | 字面量原样返回，不解析 HTML | `"玄幻"` |
 
 `@js:` 求值：代码含 `return` 就当函数体，否则自动包成 `return (代码)`。
+
+**内联正则替换**：任意规则后可接 `##正则##替换###`（如 `@put:v=abc123##b##X##` → `aXc123`；`@get:token##\\d##N##`）。`@put`/`@get` 与内联替换可组合使用。
 
 ### 1.5 组合运算符
 
@@ -168,8 +173,22 @@ Cay 有 **5 套互相独立、不能混用** 的规则体系：
 | `skipEmpty` | 丢空段，默认 true |
 | `replace` | 段落替换对 |
 | `title` / `authorNote` | 可选，覆盖标题/作者说 |
+| `nextUrl` | 正文多页下一页规则（模板或 `@json:`/`@css:`/`@regex:`）；非空时逐页求值、按当前页 URL 补全绝对地址、去重、最多 20 页并合并段落 |
 
 脚本可返回 `{title, authorNote, text}` 或 `{paragraphs:[...]}`。自动跳过与章节标题完全相同的首段。
+
+**comments（段评 6 项）**：每项都是标准 Operation，表达式里可用 `{{page}}`、`{{cursor}}`、`{{paragraph}}`、`{{paragraphKey}}`、`{{comment.id}}` / `{{comment.user}}` / `{{comment.content}}`。
+
+| 字段 | 用途 | 解析结构 |
+|---|---|---|
+| `paragraphCounts` | 每段段评数 | `paragraph` / `count` / `hot` / `key` |
+| `paragraphList` | 段评列表（分页） | `CommentPage`（`items` / `hasMore` / `cursor` / `total`） |
+| `replies` | 单条评论回复列表 | `CommentPage`（`ctx.comment` 传入父评论） |
+| `hot` | 热评 | `BookComment[]` |
+| `chapter` | 本章说（分页） | `CommentPage` |
+| `authorNote` | 作者说 | `AuthorNote`（`text` / `time` / `images`） |
+
+`BookComment` 字段：`id`（必填）、`user`、`avatar`、`content`、`likes`、`replyCount`、`images`、`audio`、`audioDuration`、`time`、`badge`、`location`、`isAuthor`、`replyTo`、`paragraph`、`replies`；其余键进 `vars`。
 
 **login / options**：
 
@@ -188,8 +207,7 @@ Cay 有 **5 套互相独立、不能混用** 的规则体系：
 
 ### 1.9 JSONPath 支持范围
 
-支持：`$`、`.key`、`['key']`、`[n]`、`[-n]`、`[*]`、`.*`、`..key`、`[a,b]`、`[start:end]`。
-**不支持过滤谓词**（如 `$.list[?(@.x==1)]`）。
+支持：`$`、`.key`、`['key']`、`[n]`、`[-n]`、`[*]`、`.*`、`..key`、`[a,b]`、`[start:end]`，以及过滤谓词 `[?(@.x==1)]`、`!=`、`>`、`<`、`>=`、`<=`、`contains`（支持字符串/数字/布尔字面量，如 `$.items[?(@.id>1)].name`）。
 
 ---
 
@@ -363,7 +381,7 @@ JS 自带全局 `encodeURI`/`encodeURIComponent` 也在（标准语义）。
 | HTML | `cay.select(html,selector,attr)` | SwiftSoup CSS；attr 默认 text |
 | 规则 | `cay.rule(input,rule)` | JSONPath/CSS/正则/字面量，**不执行 JS** |
 | 日志 | `cay.log(...)` / `console.log/info/warn/error/debug(...)` | 多参空格拼接，对象 JSON 化 |
-| WebView | `await cay.webview.open(opts)` | 登录 + 同步 Cookie，无 DOM 操作 |
+| WebView | `await cay.webview.open(opts)` | 登录弹窗 + 同步 Cookie，返回 `{url, cookies, html}`（含最终页面 DOM） |
 | 上下文 | `cay.source` / `cay.login` / `cay.options` | 只读 |
 
 ### 6.1.1 旧长名 → 新短名对照（build 2 → build 3）
@@ -422,7 +440,7 @@ JS 自带全局 `encodeURI`/`encodeURIComponent` 也在（标准语义）。
 | 项 | 状态 | 说明 |
 |---|---|---|
 | Cay 字段（15 个，见 1.1） | ❌ 整份拒收 | 命中即判「别的 App 的书源」 |
-| `meta` / `cursor` / `comments`（书源顶层） | 🟡 协议预留 | 不参与执行；段评 UI 未实现（#33） |
+| `meta` / `cursor`（书源顶层） | 🟡 协议预留 | 不参与执行；`comments` 已实现 6 项段评 |
 | `cay.rule(x, "@js:...")` | ❌ 拒绝 | 固定 `allowJS:false`，抛「cay.rule 不执行 JavaScript」 |
 | 明文 TTS JSON 导入 | ❌ 拒收 | 必须 `CAYTTS1` 加密容器 |
 | `@js:` 里写 `await` | ❌ 不支持 | 只能在顶层 `script` 的 async 函数里 await |
@@ -431,10 +449,10 @@ JS 自带全局 `encodeURI`/`encodeURIComponent` 也在（标准语义）。
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
-| `cay.webview.open` 抓 HTML / DOM / `evaluateJavascript` | ❌ 不提供 | 只做登录 + 同步 Cookie，拿到页面内容需登录后再发一次 HTTP |
+| `cay.webview.open` 抓 DOM | ✅ 支持 | 返回 `{url, cookies, html}`，`html` 为 `document.documentElement.outerHTML`；不提供任意 `evaluateJavascript` 注入接口 |
 | 无 UI 宿主（命令行 `caycheck`）用 `cay.webview.open` | ❌ 抛错 | 「当前环境不支持网页登录」 |
-| `cay.hmac` 的 sha224 / sha384 | ❌ 不支持 | digest 支持 6 种，hmac 只支持 4 种 |
-| `cay.aes` 的 GCM 模式 | ❌ 明确拒绝 | 仅 cbc/ecb |
+| `cay.hmac` 的 sha224 / sha384 | ✅ 支持 | md5/sha1/sha224/sha256/sha384/sha512 |
+| `cay.aes` 的 GCM 模式 | ✅ 支持 | `mode:'gcm'`，加密输出 `nonce(12B)\|\|ciphertext\|\|tag`，解密支持 `ivPrefix:true` 或 12 字节 `iv` |
 | `cay.request` 的 `opts.timeout` | ⚠️ 不生效 | 只影响等待窗口，真实请求超时走全局配置 |
 | GET 请求带 body | ⚠️ 静默丢弃 | 部分站点需 GET+body 会失败 |
 | `cay.rule(x, "@json")` 裸写（无冒号） | ⚠️ 返回字面量 | 不匹配前缀就当常量，不报错 |

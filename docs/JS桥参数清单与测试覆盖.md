@@ -158,7 +158,7 @@
 | | | `title` | 可选 string | 登录页标题 |
 | | | `until.cookie.names` | string[] | 非空时才启用等待条件 |
 | | | `until.cookie.url` | 可选 string | 缺省用登录页自身地址 |
-| | | — | — | 无 UI 宿主（命令行 caycheck）时抛「当前环境不支持网页登录」；**只做登录 + 同步 Cookie，无 DOM 操作、无 evaluateJavascript** |
+| | | — | — | 返回 `{url, cookies, html}`（`html` = 最终页面 DOM）；无 UI 宿主（命令行 caycheck）时抛「当前环境不支持网页登录」；无任意 evaluateJavascript 注入接口 |
 
 ### 2.8 只读上下文（风险：低）
 

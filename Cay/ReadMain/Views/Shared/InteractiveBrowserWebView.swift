@@ -558,10 +558,6 @@ struct InteractiveBrowserWebView: UIViewRepresentable {
     """
 
     /// 从 Cay `CayCookieStore` 单一真相源收集目标 URL 的 Cookie（零 `HTTPCookieStorage.shared` 兜底）
-    private static func collectCookies(for url: URL, source: BookSource) -> [HTTPCookie] {
-        CookiePersistenceService.shared.httpCookies(for: url, source: source)
-    }
-    
     func updateUIView(_ uiView: WKWebView, context: Context) {
         applyBackground(to: uiView)
     }

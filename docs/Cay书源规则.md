@@ -29,7 +29,7 @@ Cay 2.x 的工程结构：
 | 复杂逻辑 | `@js:` 可与 CSS 混排、任意位置 | `@js:` 必须是整个规则的**开头**，或者用 `call`/`parse` 直接调函数 |
 | 宿主能力 | Java 类（`java.ajax`、`source.*`、`book.*`） | JS 沙箱 + `cay.*` 白名单，无 Java 反射 |
 | 正文分页 | `nextContentUrl` 拼接下一页 | 无此字段，正文只取一次 |
-| 网页登录 | WebView 手动登录 | **支持**：`cay.webview.open` 打开登录页，等登录完成返回 `{url, cookies}` 并同步 Cookie（**只做登录，不抽 DOM**，见 6.2） |
+| 网页登录 | WebView 手动登录 | **支持**：`cay.webview.open` 打开登录页，等登录完成返回 `{url, cookies, html}` 并同步 Cookie（含最终页面 DOM，见 6.2） |
 
 结论：**Cay 源要迁移，得按下面第 8 节的对照表逐字段改写，不能只改字段名。**
 
@@ -79,7 +79,7 @@ Cay 2.x 的工程结构：
     "content": { ... },            // 正文：ContentOperation（必填）
     "login":   { ... },            // 登录表单
     "options": [ ... ],            // 用户可配置项
-    "comments": { ... }            // 段评（协议已定义，当前 UI 不展示）
+    "comments": { ... }            // 段评 6 项（已接入引擎与阅读器段评页）
   }
 ]
 ```
@@ -592,10 +592,10 @@ Cay   ： cay.store.set("k","v") / cay.store.get("k")，模板用 {{store.k}}
 **⑧ 登录**
 
 Cay 会拉 WebView 让用户手动登录、抓 Cookie。Cay 用 `cay.webview.open` 做同一件事（见 6.2）：
-- 打开 **WKWebView 登录宿主**（`WebLoginView`）→ 用户手动登录 → 满足 `until.cookie.names` 或用户点「完成」→ 返回 `{url, cookies}`；
-- 等待条件由前台**定时轮询检测**（`Timer` 每 0.5s 检查 Cookie，iOS 16/17 行为一致）；
+- 打开 **WKWebView 登录宿主**（`CayWebViewLoginHost`，独立 `UIWindow`）→ 用户手动登录 → 满足 `until.cookie.names` 或用户点「完成」→ 返回 `{url, cookies, html}`；
+- 等待条件由前台**定时轮询检测**（`Timer` 每 0.5s 检查 Cookie，iOS 16/17 行为一致），超时 180s；
 - Cookie 自动写进**共享 Cookie 罐**（`CookieJar.shared` / `HTTPCookieStorage.shared`），之后 `cay.get` / `cay.post` 等请求自动带上；
-- **不抓 HTML / DOM、没有 evaluateJavascript**：需要正文就登录后再自己发一次 `cay.get`；
+- `html` 为关闭时 `document.documentElement.outerHTML` 的 DOM 快照；不提供任意 `evaluateJavascript` 注入接口；
 - 命令行 `caycheck` 没有 UI 宿主，这条会明确报「不支持网页登录」。
 
 ---
@@ -694,7 +694,7 @@ Cay 会拉 WebView 让用户手动登录、抓 Cookie。Cay 用 `cay.webview.ope
 ]
 ```
 
-JSONPath 支持：`$`、`.key`、`['key']`、`[n]`、`[-n]`、`[*]`、`.*`、`..key`、`[a,b]`、`[start:end]`。**不支持过滤谓词**（`$.list[?(@.x==1)]`）。
+JSONPath 支持：`$`、`.key`、`['key']`、`[n]`、`[-n]`、`[*]`、`.*`、`..key`、`[a,b]`、`[start:end]` 与过滤谓词 `[?(@.x==1)]`、`!=`、`>`、`<`、`>=`、`<=`、`contains`。规则变量：`@put:名=表达式` 保存、`@get:名` 读取，可接 `##正则##替换###` 内联替换。
 
 ---
 
@@ -709,7 +709,7 @@ JSONPath 支持：`$`、`.key`、`['key']`、`[n]`、`[-n]`、`[*]`、`.*`、`..
 7. **详情页规则直接拿去搜** → `detail` 可以省略，省了就用搜索结果；但 `toc` 与 `content` 不能省。
 8. **分页**：`{{page}}` 从 1 开始，`{{pageIndex}}` 从 0 开始（= `page - 1`），搜索与发现都可用。
 9. **写 JS 时用了 `java.xxx`** → Cay 没有 Java 桥，只有 `cay.*`。
-10. **以为登录只能走 HTTP** → 站点需要浏览器登录时可用 `cay.webview.open`（见 6.2）：打开 WKWebView、返回 `{url, cookies}`、Cookie 同步进共享罐，但**不抓 HTML/DOM**；命令行 `caycheck` 无 UI 宿主会报「不支持网页登录」。纯表单登录仍用 `cay.post` + `cay.cookie.set`。
+10. **以为登录只能走 HTTP** → 站点需要浏览器登录时可用 `cay.webview.open`（见 6.2）：打开 WKWebView、返回 `{url, cookies, html}`（含 DOM 快照）、Cookie 同步进共享罐；命令行 `caycheck` 无 UI 宿主会报「不支持网页登录」。纯表单登录仍用 `cay.post` + `cay.cookie.set`。
 
 ---
 

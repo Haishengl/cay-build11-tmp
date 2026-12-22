@@ -566,12 +566,6 @@ final class BackupService {
         try data.write(to: stagingDir.appendingPathComponent("reading_stats.json"), options: .atomic)
     }
 
-    /// 复制单个文件并覆盖已存在的目标（增量目录重复导出时需要）
-    private func copyFileOverwriting(from src: URL, to dest: URL) throws {
-        try? fm.removeItem(at: dest)
-        try fm.copyItem(at: src, to: dest)
-    }
-
     private func exportReadingSettingsFile(to stagingDir: URL) throws {
         let readingSettingsJSON = exportReadingSettings()
         try readingSettingsJSON.write(to: stagingDir.appendingPathComponent("reading_settings.json"))
@@ -749,10 +743,6 @@ final class BackupService {
         encoder.dateEncodingStrategy = .iso8601
         let manifestData = try encoder.encode(manifest)
         try manifestData.write(to: stagingDir.appendingPathComponent("manifest.json"), options: .atomic)
-    }
-
-    private func createBackupArchive(from stagingDir: URL) throws -> URL {
-        try Self.createBackupArchiveOffMain(from: stagingDir)
     }
 
     nonisolated private static func createBackupArchiveOffMain(from stagingDir: URL) throws -> URL {
@@ -1618,14 +1608,6 @@ final class BackupService {
         (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
     }
 
-    private func userDefaultsDataSize(forKey key: String) -> Int64 {
-        Int64(UserDefaults.standard.data(forKey: key)?.count ?? 0)
-    }
-
-    private func directorySize(_ url: URL) -> Int64 {
-        Self.directorySizeOffMain(url)
-    }
-
     nonisolated private static func directorySizeOffMain(_ url: URL) -> Int64 {
         guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
         var total: Int64 = 0
@@ -1638,10 +1620,6 @@ final class BackupService {
     /// 兼容两种 ZIP 结构：
     /// 1) manifest.json 在根目录
     /// 2) manifest.json 在单层子目录（NSFileCoordinator 常见）
-    private func resolveBackupRoot(in extractedDir: URL) throws -> URL {
-        try Self.resolveBackupRootOffMain(in: extractedDir)
-    }
-
     nonisolated private static func resolveBackupRootOffMain(in extractedDir: URL) throws -> URL {
         let fm = FileManager.default
         let rootManifest = extractedDir.appendingPathComponent("manifest.json")
