@@ -435,7 +435,7 @@ private struct CommentCard: View {
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) { showReplies.toggle() }
                     } label: {
-                        Label(replyCount.map { "回复 \($0)" } ?? "回复", systemImage: "bubble.left")
+                        Label(replyCount > 0 ? "回复 \(replyCount)" : "回复", systemImage: "bubble.left")
                             .font(.readerUI(size: 11))
                             .foregroundStyle(showReplies ? textColor : secondaryColor)
                     }
