@@ -203,6 +203,60 @@ jobs:
           echo "--- theme preview report ---"
           cat "$HOME/cay-verify/report-theme-preview.txt" 2>/dev/null || true
 
+      - name: 全量规则/段评/正文多页/登录弹窗 DOM 验证
+        run: |
+          set -e
+          APP_BUNDLE="$(find build/DerivedDataSim/Build/Products -name 'Cay.app' -maxdepth 3 | head -1)"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist")
+          mkdir -p verify-artifacts
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          sleep 1
+          SIMCTL_CHILD_CAY_AUTOMATION=audit \
+          SIMCTL_CHILD_CAY_AUTOMATION_WEBVIEW_AUTO_CLOSE_MS=4000 \
+          SIMCTL_CHILD_CAY_AUTOMATION_REPORT="$HOME/cay-verify/report-audit.txt" \
+            xcrun simctl launch "$UDID" "$BUNDLE_ID" > sim-console-audit.log 2>&1
+          # 等登录弹窗信号，截图取证
+          for i in $(seq 1 60); do
+            if grep -q "audit-webview-before" "$HOME/cay-verify/report-audit.txt" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          sleep 1
+          xcrun simctl io "$UDID" screenshot verify-artifacts/webview-login-dom.png
+          for i in $(seq 1 40); do
+            if grep -q "audit-done" "$HOME/cay-verify/report-audit.txt" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          cp "$HOME/cay-verify/report-audit.txt" verify-artifacts/ 2>/dev/null || true
+          echo "--- report-audit ---"
+          cat verify-artifacts/report-audit.txt 2>/dev/null || echo "(无)"
+          echo "--- console-audit errors ---"
+          grep -aE "error|FAIL|fatal" sim-console-audit.log 2>/dev/null | head -30 || true
+
+      - name: 全页面预览截图（各 tab + 主题）
+        run: |
+          set -e
+          APP_BUNDLE="$(find build/DerivedDataSim/Build/Products -name 'Cay.app' -maxdepth 3 | head -1)"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist")
+          mkdir -p verify-artifacts
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          sleep 1
+          SIMCTL_CHILD_CAY_AUTOMATION=preview \
+          SIMCTL_CHILD_CAY_AUTOMATION_TAB_SEQUENCE="bookshelf,explore,statistics,settings" \
+          SIMCTL_CHILD_CAY_AUTOMATION_TAB_INTERVAL="4" \
+          SIMCTL_CHILD_CAY_AUTOMATION_REPORT="$HOME/cay-verify/report-preview.txt" \
+            xcrun simctl launch "$UDID" "$BUNDLE_ID" > sim-console-preview.log 2>&1
+          sleep 3
+          xcrun simctl io "$UDID" screenshot verify-artifacts/tab-1-bookshelf.png
+          sleep 4
+          xcrun simctl io "$UDID" screenshot verify-artifacts/tab-2-explore.png
+          sleep 4
+          xcrun simctl io "$UDID" screenshot verify-artifacts/tab-3-statistics.png
+          sleep 4
+          xcrun simctl io "$UDID" screenshot verify-artifacts/tab-4-settings.png
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          cp "$HOME/cay-verify/report-preview.txt" verify-artifacts/ 2>/dev/null || true
+          ls -lh verify-artifacts/*.png
+
       - name: 截图取证
         if: always()
         run: |

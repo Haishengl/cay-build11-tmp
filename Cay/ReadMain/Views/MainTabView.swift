@@ -51,6 +51,16 @@ struct MainTabView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("cay.automation.settingsTab"))) { _ in
                 tabSelection.selectedTab = .settings
             }
+            .task {
+                guard let seq = ProcessInfo.processInfo.environment["CAY_AUTOMATION_TAB_SEQUENCE"],
+                      !seq.isEmpty else { return }
+                let interval = Double(ProcessInfo.processInfo.environment["CAY_AUTOMATION_TAB_INTERVAL"] ?? "4") ?? 4
+                for raw in seq.split(separator: ",") {
+                    guard let tab = AppTab(rawValue: raw.trimmingCharacters(in: .whitespaces)) else { continue }
+                    await MainActor.run { tabSelection.selectedTab = tab }
+                    try? await Task.sleep(for: .seconds(interval))
+                }
+            }
             #endif
     }
 

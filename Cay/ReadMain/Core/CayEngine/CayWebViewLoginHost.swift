@@ -4,7 +4,7 @@ import WebKit
 
 /// `cay.webview.open` 的真实宿主：独立窗口承载 WKWebView 登录页，
 /// 等待 untilCookie 条件后返回最终 URL、Cookie 与页面 DOM。
-nonisolated final class CayWebViewLoginHost: NSObject, WebViewHost {
+nonisolated final class CayWebViewLoginHost: NSObject, WebViewHost, @unchecked Sendable {
     static let shared = CayWebViewLoginHost()
 
     private let semaphore = DispatchSemaphore(value: 1)
@@ -128,6 +128,13 @@ nonisolated final class CayWebViewLoginHost: NSObject, WebViewHost {
             timeoutTimer = Timer.scheduledTimer(withTimeInterval: 180, repeats: false) { [weak self] _ in
                 self?.closeTapped()
             }
+            #if DEBUG
+            if let ms = Int(ProcessInfo.processInfo.environment["CAY_AUTOMATION_WEBVIEW_AUTO_CLOSE_MS"] ?? ""), ms > 0 {
+                Timer.scheduledTimer(withTimeInterval: Double(ms) / 1000.0, repeats: false) { [weak self] _ in
+                    self?.closeTapped()
+                }
+            }
+            #endif
             if untilCookie != nil {
                 cookieCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
                     self?.checkCookies()

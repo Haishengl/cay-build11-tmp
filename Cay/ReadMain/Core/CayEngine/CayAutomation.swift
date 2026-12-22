@@ -139,6 +139,12 @@ nonisolated enum CayAutomation {
             await runMcpChecks(source)
         case "login":
             await runLoginChecks(source)
+        case "audit":
+            await CayAuditProbe.run()
+        case "preview":
+            record("preview", "tab-sequence")
+            dumpReport()
+            return
         case "formats":
             await runFormatChecks()
             if stayInSettings {
