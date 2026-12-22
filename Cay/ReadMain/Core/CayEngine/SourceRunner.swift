@@ -36,7 +36,7 @@ nonisolated final class SourceRunner: @unchecked Sendable {
         self.login = login
         self.traceSink = logHandler
         self.js = JSRuntime(source: source, store: store)
-        js.webViewHost = webViewHost
+        js.webViewHost = webViewHost ?? CayWebViewLoginHost.shared
         js.setOptions(self.options)
         js.setLogin(login)
         js.logHandler = { message in
@@ -115,6 +115,24 @@ nonisolated final class SourceRunner: @unchecked Sendable {
         ctx.page = 1
         let entries = try await run(op, ctx: ctx, name: "热评").0
         return entries.compactMap { CommentParser.comment(from: $0, emoji: source.comments?.emoji) }
+    }
+
+    /// 单条评论的回复列表。ctx.comment 传入当前评论的 id/user/content/vars，
+    /// 书源可用 {{comment.id}} / {{comment.vars.xxx}} 拼下一页地址。
+    func commentReplies(book: CayBook, chapter: CayChapter, comment: BookComment,
+                        page: Int = 1, cursor: String = "") async throws -> CommentPage {
+        guard let op = source.comments?.replies else { return CommentPage() }
+        var ctx = makeContext(book: book, chapter: chapter)
+        ctx.page = page
+        ctx.cursor = cursor
+        var info: [String: Any] = ["id": comment.id]
+        if let user = comment.user { info["user"] = user }
+        if let content = comment.content { info["content"] = content }
+        if let paragraph = comment.paragraph { info["paragraph"] = paragraph }
+        info["vars"] = comment.vars.mapValues { $0.any }
+        ctx.comment = info
+        let (entries, meta) = try await run(op, ctx: ctx, name: "回复列表")
+        return Self.commentPage(entries: entries, meta: meta, emoji: source.comments?.emoji)
     }
 
     
@@ -474,6 +492,40 @@ nonisolated final class SourceRunner: @unchecked Sendable {
         _ = try await fetch(request, ctx: ctx, opError: nil)
     }
 
+    private func resolveRequest(_ request: CayRequestValue, ctx: RunContext) async throws -> CayRequestSpec {
+        var spec = request.spec
+        var raw = spec.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        for _ in 0..<4 {
+            if raw.hasPrefix("@js:") {
+                let code = String(raw.dropFirst("@js:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = try await js.evaluateRuleExpressionAsync(code: code, value: .null, ctx: ctx.flattened())
+                raw = value.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                continue
+            }
+            let (urlPart, config) = HTTPClient.splitInlineRequest(raw)
+            guard let config else { break }
+            spec.url = urlPart
+            if let jsCode = config["js"] as? String {
+                let value = try await js.evaluateRuleExpressionAsync(code: jsCode, value: .null, ctx: ctx.flattened())
+                raw = value.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                continue
+            }
+            if let method = config["method"] as? String { spec.method = method }
+            if let body = config["body"] as? String { spec.body = body }
+            if let charset = config["charset"] as? String { spec.charset = charset }
+            if let timeout = config["timeout"] as? NSNumber { spec.timeout = timeout.doubleValue }
+            var headers = spec.headers ?? [:]
+            let headerMap = config["headers"] as? [String: Any] ?? config
+            for (k, v) in headerMap {
+                if let s = v as? String { headers[k] = s }
+                else if let n = v as? NSNumber { headers[k] = n.stringValue }
+            }
+            if !headers.isEmpty { spec.headers = headers }
+            break
+        }
+        return spec
+    }
+
     func runLoginAction(_ action: LoginAction) async throws -> JSONValue {
         let fn = action.call.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !fn.isEmpty else {
@@ -499,14 +551,18 @@ nonisolated final class SourceRunner: @unchecked Sendable {
     
     
     func checkLogin() async throws -> LoginCheckResult {
-        guard let check = source.login?.check, !check.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw SourceError.missingOperation("login.check")
+        let checkName = source.login?.check?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let checkJS = source.loginCheckJs?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let check = (checkName?.isEmpty == false ? checkName : checkJS), !check.isEmpty else {
+            throw SourceError.missingOperation("login.check / loginCheckJs")
         }
         let ctx = makeContext()
         js.callTimeout = 600
         defer { js.callTimeout = source.timeout ?? 30 }
         let value = try await js.callFunctionAsync(check, ctx: ctx.flattened())
-        guard let obj = value.objectValue else {
+        if let flag = value.boolValue { return LoginCheckResult(loggedIn: flag, message: nil) }
+        let parsed = value.objectValue == nil ? JSONValue.parse(value.text) : value
+        guard let obj = parsed?.objectValue else {
             throw SourceError.remote(
                 "login.check 必须返回 {loggedIn: 布尔, message?: 字符串}，实际返回：\(value.text)")
         }
@@ -663,12 +719,48 @@ nonisolated final class SourceRunner: @unchecked Sendable {
                                        chapter: chapter)
         }
         guard let textRule = op.text else { throw SourceError.missingOperation("content.text") }
-        let engine = RuleEngine(baseUrl: source.baseUrl, ctx: ctx.flattened(), js: js)
+        let variables = RuleVariables()
+        let engine = RuleEngine(baseUrl: source.baseUrl, ctx: ctx.flattened(), js: js, variables: variables)
         let input = responseInput(response)
         let value = try engine.evaluate(textRule, on: input)
         trace("[rule] ▸ 正文·text ← \(CayLog.snippet(textRule.raw, limit: 56)) ⇒ \(JSRuntime.summary(value))")
-        let parsed = stripDuplicateTitle(try interpretContent(value, format: format, base: base, skipEmpty: skipEmpty, replace: replace),
+        var parsed = stripDuplicateTitle(try interpretContent(value, format: format, base: base, skipEmpty: skipEmpty, replace: replace),
                                          chapter: chapter)
+        // 正文多页：按 nextUrl 规则逐页拉取并合并段落（防重复 URL、最多 20 页）。
+        if let nextRule = op.nextUrl, !nextRule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            var visited: Set<String> = [response.url]
+            var lastInput = input
+            var lastResponse = response
+            var pageIndex = 1
+            while pageIndex < 20 {
+                var pageCtx = ctx
+                pageCtx.page = pageIndex + 1
+                let nextRaw = try engine.evaluateString(nextRule, on: lastInput).text
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !nextRaw.isEmpty else { break }
+                let absolute = HTTPClient.shared.resolve(nextRaw, baseUrl: lastResponse.url)
+                guard !visited.contains(absolute) else { break }
+                visited.insert(absolute)
+                let nextResponse = try await fetch(.text(absolute), ctx: pageCtx, opError: op.error)
+                let nextInput = responseInput(nextResponse)
+                let nextValue = try engine.evaluate(textRule, on: nextInput)
+                let pageContent = try interpretContent(nextValue, format: format,
+                                                       base: base + parsed.paragraphs.count,
+                                                       skipEmpty: skipEmpty, replace: replace)
+                let added = pageContent.paragraphs.filter { p in
+                    guard let text = p.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return false }
+                    return true
+                }
+                if added.isEmpty { break }
+                parsed.paragraphs.append(contentsOf: added)
+                if parsed.title == nil { parsed.title = pageContent.title }
+                if parsed.authorNote == nil { parsed.authorNote = pageContent.authorNote }
+                lastInput = nextInput
+                lastResponse = nextResponse
+                pageIndex += 1
+                trace("[rule] ▸ 正文·第 \(pageIndex + 1) 页 ⇒ 累计 \(parsed.paragraphs.count) 段")
+            }
+        }
         trace("[rule] ▸ 正文·分段 \(format)，跳过空行 \(skipEmpty ? "是" : "否") ⇒ \(parsed.paragraphs.count) 段")
         CayLog.info("source", "[\(source.name)] 正文完成：\(parsed.paragraphs.count) 段")
         if parsed.paragraphs.isEmpty {
@@ -731,7 +823,7 @@ nonisolated final class SourceRunner: @unchecked Sendable {
     private func fetch(_ request: CayRequestValue, ctx: RunContext, opError: CayRule?) async throws -> HTTPResponse {
         
         
-        let spec = request.spec
+        let spec = try await resolveRequest(request, ctx: ctx)
         let response = try await HTTPClient.shared.send(spec: spec, source: source, ctx: ctx)
         CayLog.debug("net", "[\(source.name)] 响应 \(response.status)，\(response.body.count) 字符")
         CayDebugCapture.shared.record(url: response.url, status: response.status, body: response.body)

@@ -164,6 +164,8 @@ nonisolated struct CayContentOperation: Codable {
     var payAction: String?
     /// 图片样式（DEFAULT / FULL）。
     var imageStyle: String?
+    /// 正文多页下一页规则（模板或 @json:/@css:/@regex: 规则；为空则单页）。
+    var nextUrl: String?
 
     /// 空操作（编辑页新建规则时用）。
     ///
@@ -183,6 +185,7 @@ nonisolated struct CayContentOperation: Codable {
         format = try? c.decodeIfPresent(String.self, forKey: .format)
         paragraphBase = try? c.decodeIfPresent(Int.self, forKey: .paragraphBase)
         skipEmpty = try? c.decodeIfPresent(Bool.self, forKey: .skipEmpty)
+        nextUrl = try? c.decodeIfPresent(String.self, forKey: .nextUrl)
         if let pairs = try? c.decodeIfPresent([[String]].self, forKey: .replace) {
             replace = pairs
         } else if let flat = try? c.decodeIfPresent([String].self, forKey: .replace), flat.count >= 2 {

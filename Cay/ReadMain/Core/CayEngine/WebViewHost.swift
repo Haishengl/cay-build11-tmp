@@ -19,7 +19,7 @@ nonisolated protocol WebViewHost: AnyObject {
     
     
     func presentLogin(url: String, title: String?,
-                      untilCookie: (url: String, names: [String])?) throws -> (url: String, cookies: String)
+                      untilCookie: (url: String, names: [String])?) throws -> (url: String, cookies: String, html: String)
 }
 
 

@@ -71,8 +71,6 @@ struct AppThemeSettingsView: View {
                 syncEditingTheme: syncEditingTheme
             )
             .appThemeSettingsPresentations(
-                showingSaveDialog: $showingSaveDialog,
-                newThemeName: $newThemeName,
                 showingDeleteConfirm: $showingDeleteConfirm,
                 themeToDelete: $themeToDelete,
                 showingRenameDialog: $showingRenameDialog,
@@ -80,7 +78,6 @@ struct AppThemeSettingsView: View {
                 renameText: $renameText,
                 importErrorMessage: $importErrorMessage,
                 showingImportError: $showingImportError,
-                saveNewTheme: saveNewTheme,
                 confirmDeleteTheme: confirmDeleteTheme,
                 renameTheme: renameTheme
             )
@@ -256,6 +253,11 @@ struct AppThemeSettingsView: View {
         .searchable(text: $searchText, prompt: "搜索主题")
         .navigationTitle("主题切换")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("保存主题", isPresented: $showingSaveDialog) {
+            TextField("主题名称", text: $newThemeName)
+            Button("保存", action: saveNewTheme)
+            Button("取消", role: .cancel) { }
+        }
     }
 
     // MARK: - 主题选择

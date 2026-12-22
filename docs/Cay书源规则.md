@@ -568,7 +568,7 @@ Cay 里 `@js:` 必须是规则开头；要「CSS 取完再跑 JS」，用对象�
 **④ 内联模板函数不支持**
 
 ```
-Cay： {{java.encodeURI(key)}} / {{java.ajax(url)}}
+旧写法： {{java.encodeURI(key)}} / {{java.ajax(url)}}
 Cay   ： {{key|url}} / 用 call / parse 调顶层 script 里的 async 函数（**@js: 里不能 await**）
 ```
 

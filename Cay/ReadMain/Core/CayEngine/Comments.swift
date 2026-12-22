@@ -6,7 +6,7 @@ import Foundation
 
 
 
-nonisolated struct BookComment: Identifiable {
+nonisolated struct BookComment: Identifiable, Sendable {
     var id: String
     var user: String?
     var avatar: String?
@@ -38,7 +38,7 @@ nonisolated struct BookComment: Identifiable {
 }
 
 
-nonisolated struct CommentCount: Identifiable {
+nonisolated struct CommentCount: Identifiable, Sendable {
     var paragraph: Int
     var count: Int
     var hot: Bool
@@ -48,14 +48,14 @@ nonisolated struct CommentCount: Identifiable {
 }
 
 
-nonisolated struct AuthorNote {
+nonisolated struct AuthorNote: Sendable {
     var text: String
     var time: String?
     var images: [String]?
 }
 
 
-nonisolated struct CommentPage {
+nonisolated struct CommentPage: Sendable {
     var items: [BookComment] = []
     
     var hasMore: Bool?

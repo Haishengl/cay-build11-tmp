@@ -167,6 +167,14 @@ extension SourceService {
 
     // MARK: - 段评
 
+    /// 章节段评总览：热评、本章说、作者说、段落段评数，一次并发拉取。
+    struct ChapterCommentsBundle: Sendable {
+        var hot: [BookComment] = []
+        var chapter: CommentPage = CommentPage()
+        var authorNote: AuthorNote?
+        var counts: [CommentCount] = []
+    }
+
     func getReviews(source: BookSource, book: Book, chapter: Chapter) async -> [BookReview] {
         guard source.isEnabled else { return [] }
         return await runCay(context: "段评获取失败") {
@@ -179,6 +187,69 @@ extension SourceService {
                 return BookReview(avatar: c.avatar, content: text, postTime: c.time, quote: nil)
             }
         } ?? []
+    }
+
+    func getChapterCommentsBundle(source: BookSource, book: Book, chapter: Chapter) async -> ChapterCommentsBundle {
+        guard source.isEnabled else { return ChapterCommentsBundle() }
+        return await runCay(context: "章节段评获取失败") {
+            let runner = CaySourceBridge.makeRunner(source)
+            let cayBook = CaySourceBridge.cayBook(from: book, source: source)
+            let cayChapter = CaySourceBridge.cayChapter(from: chapter, source: source)
+            async let hot = try? runner.commentHot(book: cayBook, chapter: cayChapter)
+            async let chapterPage = try? runner.commentChapterComments(book: cayBook, chapter: cayChapter, page: 1)
+            async let note = try? runner.commentAuthorNote(book: cayBook, chapter: cayChapter)
+            async let counts = try? runner.commentParagraphCounts(book: cayBook, chapter: cayChapter)
+            return ChapterCommentsBundle(
+                hot: await hot ?? [],
+                chapter: await chapterPage ?? CommentPage(),
+                authorNote: await note,
+                counts: await counts ?? []
+            )
+        } ?? ChapterCommentsBundle()
+    }
+
+    func getParagraphComments(source: BookSource, book: Book, chapter: Chapter,
+                              paragraph: Int, paragraphKey: String? = nil,
+                              page: Int = 1, cursor: String = "") async -> CommentPage {
+        guard source.isEnabled else { return CommentPage() }
+        return await runCay(context: "段落段评获取失败") {
+            let runner = CaySourceBridge.makeRunner(source)
+            let cayBook = CaySourceBridge.cayBook(from: book, source: source)
+            let cayChapter = CaySourceBridge.cayChapter(from: chapter, source: source)
+            return try await runner.commentParagraphList(
+                book: cayBook, chapter: cayChapter,
+                paragraph: paragraph, paragraphKey: paragraphKey,
+                page: page, cursor: cursor
+            )
+        } ?? CommentPage()
+    }
+
+    func getChapterCommentsPage(source: BookSource, book: Book, chapter: Chapter,
+                                page: Int) async -> CommentPage {
+        guard source.isEnabled else { return CommentPage() }
+        return await runCay(context: "本章说翻页失败") {
+            let runner = CaySourceBridge.makeRunner(source)
+            return try await runner.commentChapterComments(
+                book: CaySourceBridge.cayBook(from: book, source: source),
+                chapter: CaySourceBridge.cayChapter(from: chapter, source: source),
+                page: page
+            )
+        } ?? CommentPage()
+    }
+
+    func getCommentReplies(source: BookSource, book: Book, chapter: Chapter,
+                           comment: BookComment, page: Int = 1,
+                           cursor: String = "") async -> CommentPage {
+        guard source.isEnabled else { return CommentPage() }
+        return await runCay(context: "段评回复获取失败") {
+            let runner = CaySourceBridge.makeRunner(source)
+            let cayBook = CaySourceBridge.cayBook(from: book, source: source)
+            let cayChapter = CaySourceBridge.cayChapter(from: chapter, source: source)
+            return try await runner.commentReplies(
+                book: cayBook, chapter: cayChapter, comment: comment,
+                page: page, cursor: cursor
+            )
+        } ?? CommentPage()
     }
 
     // MARK: - 超时与错误映射

@@ -317,15 +317,15 @@ Cay 有 **5 套互相独立、不能混用** 的规则体系：
 
 ### 5.4 JS 环境
 
-全局注入：`speakText`(String)、`speakSpeed`(Int)、`source`(配置键值对)、`java`(对象)、`log(msg)`。
+全局注入：`speakText`(String)、`speakSpeed`(Int)、`source`(配置键值对)、`cay`(对象)、`log(msg)`。
 
-`java` 对象（补 Java 桥语义）：
+`cay` 对象（与书源统一命名空间，无 `java` 对象）：
 
 | 成员 | 说明 |
 |---|---|
-| `java.encodeURI(s)` | 保留 `A-Za-z0-9-._*`，空格转 `+` |
-| `java.encodeURIComponent(s)` | 保留 `A-Za-z0-9-._`，空格转 `%20` |
-| `java.base64Encode(s)` | UTF-8 → base64 |
+| `cay.encodeURI(s)` | 保留 `A-Za-z0-9-._*`，空格转 `+` |
+| `cay.encodeURIComponent(s)` | 保留 `A-Za-z0-9-._`，空格转 `%20` |
+| `cay.base64Encode(s)` | UTF-8 → base64 |
 
 JS 自带全局 `encodeURI`/`encodeURIComponent` 也在（标准语义）。
 
@@ -409,10 +409,10 @@ JS 自带全局 `encodeURI`/`encodeURIComponent` 也在（标准语义）。
 | ~~XPath~~ **已支持**，见下方 7.0 | — | `@xpath:` / `//` 开头自动识别 |
 | **内嵌正则替换** `##正则##替换###` | Cay | 对象 `replace: [["模式","替换"]]`；无兼容层，导入不自动转换 |
 | **混排 `@js:`**（如 `@css:.a@text@js:xxx`） | Cay | `@js:` 必须整条开头；「CSS 取完再跑 JS」用对象 `js` 键 |
-| **`java.*` / `org.jsoup.*` / `Packages.*` / 裸调用名** | Cay | 一律 `cay.*`；非 `cay.` 前缀直接抛错。唯一例外是朗读源里的 `java.encodeURI*` |
+| **`java.*` / `org.jsoup.*` / `Packages.*` / 裸调用名** | Cay | 一律 `cay.*`；含朗读源在内无任何例外，非 `cay.` 前缀直接抛错 |
 | **正文多页 `nextContentUrl`** | Cay | 无此字段，正文只取一次；找单页接口或在 `parse` 里自己循环 `cay.get` |
 | **变量存储 `@put:` / `@get:` / `source.putVariable()`** | Cay | `cay.store.set/get`，模板 `{{store.xxx}}` |
-| **内联模板函数** `{{java.encodeURI(key)}}`、`{{java.ajax(url)}}` | Cay | 过滤器 `{{key\|url}}`；请求用顶层 async 函数 + `call`/`parse` |
+| **内联模板函数** `{{java.encodeURI(key)}}`、`{{java.ajax(url)}}`（旧名，仅作对照） | Cay | 书源用过滤器 `{{key\|url}}`；请求用顶层 async 函数 + `call`/`parse`；朗读源用 `{{cay.encodeURI(key)}}` |
 | **书源 `jsLib` 字段** | Cay | 被列为外来字段**拒收**；用顶层 `script` 定义公共函数（注意：朗读源 `.cav` 的 `jsLib` 是支持的，两者不同） |
 | **媒体类型 `bookSourceType`** | Cay | 已支持：cay 书源用 `mediaType`（text/video/comic/audio），也接受 `bookSourceType` 数字 0/1/2/3；书籍结果可覆盖 |
 | **JSONPath 过滤谓词** `$.list[?(@.x==1)]` | 通用 | 用 `@js:` 过滤 |

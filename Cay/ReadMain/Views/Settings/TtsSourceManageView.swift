@@ -183,7 +183,7 @@ struct TtsSourceManageView: View {
                         Button {
                             exportSources()
                         } label: {
-                            Label("导出加密文件（.cav）", systemImage: "square.and.arrow.up")
+                            Label("导出加密文件", systemImage: "square.and.arrow.up")
                         }
                         
                         Button(role: .destructive) {

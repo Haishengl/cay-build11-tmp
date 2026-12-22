@@ -8,6 +8,8 @@ enum ExploreCayOpenAction {
     case login
     case openExplore(ExploreOpenRoute)
     case openSearch(ExploreSearchRoute)
+    case openExternalURL(String)
+    case openBookInfo(ExploreSelectedBook)
     case toast(String)
     case unsupported(name: String, url: String?)
 }
@@ -33,6 +35,21 @@ func _exploreCayOpenAction(
     switch name {
     case "login":
         return .login
+    case "url":
+        guard let url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .toast("外部链接为空")
+        }
+        return .openExternalURL(url)
+    case "bookinfo":
+        guard let url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .toast("书籍详情缺少链接")
+        }
+        let sourceUrl = (origin?.isEmpty == false) ? origin : nil
+        let existing = BookService.shared.bookshelf.first(where: { $0.bookUrl == url })
+        let book = existing ?? Book(bookUrl: url,
+                                   bookname: (title?.isEmpty == false ? title! : "书籍详情"),
+                                   bookSourceUrl: sourceUrl)
+        return .openBookInfo(ExploreSelectedBook(book: book))
     case "explore":
         guard let url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .toast("发现入口缺少链接")

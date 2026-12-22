@@ -10,11 +10,28 @@ struct SourceLoginModifier: ViewModifier {
     let book: Book?
     let chapter: Chapter?
     var onLoginDismiss: (() -> Void)?
+    @State private var deltaUpLogin = false
+    @State private var fullScreenLoginSource: BookSource?
 
     func body(content: Content) -> some View {
         content
-            // 登录弹窗
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("JSBridgeReLoginView"))) { notification in
+                deltaUpLogin = (notification.userInfo?["deltaUp"] as? Bool) ?? false
+            }
+            .onChange(of: loginSource?.id) { _, _ in
+                if deltaUpLogin, let newValue = loginSource {
+                    fullScreenLoginSource = newValue
+                    loginSource = nil
+                    deltaUpLogin = false
+                }
+            }
             .sheet(item: $loginSource, onDismiss: {
+                onLoginDismiss?()
+            }) { source in
+                SourceLoginView(source: source, book: book, chapter: chapter)
+                    .appAppearanceColorScheme()
+            }
+            .fullScreenCover(item: $fullScreenLoginSource, onDismiss: {
                 onLoginDismiss?()
             }) { source in
                 SourceLoginView(source: source, book: book, chapter: chapter)

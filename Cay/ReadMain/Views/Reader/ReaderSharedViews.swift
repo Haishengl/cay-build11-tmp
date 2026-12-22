@@ -546,29 +546,10 @@ extension View {
     }
 
     /// 单行 / 多行 Section 共用的行背景：每行一张独立圆角玻璃卡片
-    @ViewBuilder
     func settingsGlassRowBackground(followsAppearance: Bool = true) -> some View {
-        if followsAppearance, AppThemeManager.shared.disableGlassEffect {
-            self.listRowBackground(
-                SettingsListMetrics.cardShape
-                    .fill(Color(.systemBackground))
-                    .opacity(AppThemeManager.shared.transparentModeOpacity)
-            )
-        } else if followsAppearance, AppThemeManager.shared.enableFrostedGlass {
-            self.listRowBackground(
-                SettingsListMetrics.cardShape
-                    .fill(.ultraThinMaterial)
-                    .opacity(AppThemeManager.shared.frostedGlassOpacity)
-            )
-        } else {
-            self.listRowBackground(
-                Color.white.opacity(0.001)
-                    .glassEffect(
-                        .regular.interactive(),
-                        in: .rect(cornerRadius: SettingsListMetrics.cardCornerRadius)
-                    )
-            )
-        }
+        self.listRowBackground(
+            CaySettingsCardBackground(cornerRadius: SettingsListMetrics.cardCornerRadius)
+        )
     }
 
     func readerSettingsListMultiRowSection() -> some View {
@@ -601,7 +582,7 @@ enum SettingsCardMetrics {
     /// 卡片距屏幕左右边距
     static let cardSideMargin: CGFloat = 16
     /// 卡片内边距（上下）—— 设置页卡片高度由它控制
-    static let cardVerticalPadding: CGFloat = 18
+    static let cardVerticalPadding: CGFloat = 15
     /// 卡片内边距（左右）
     static let cardHorizontalPadding: CGFloat = 16
     /// 同一组内相邻卡片的间距
@@ -609,7 +590,7 @@ enum SettingsCardMetrics {
     /// 不同组之间的间距
     static let sectionGap: CGFloat = 22
     /// 卡片圆角
-    static let cardCornerRadius: CGFloat = 29
+    static let cardCornerRadius: CGFloat = 20
 
     /// 每组第一行的 topGap：上一行底部留 `rowGap / 2`，合计正好 `sectionGap`
     static var groupTopGap: CGFloat {
@@ -617,7 +598,24 @@ enum SettingsCardMetrics {
     }
 }
 
-/// 将 `settingsCardRow` 的按钮分支与玻璃卡片封装在独立 View 边界内，避免调用方 `body` 的泛型值类型膨胀。
+struct CaySettingsCardBackground: View {
+    let cornerRadius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    @Bindable private var themeManager = AppThemeManager.shared
+
+    var body: some View {
+        let dark = themeManager.effectiveColorScheme(for: colorScheme) == .dark
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(dark ? Color.white.opacity(0.06) : Color.white.opacity(0.38))
+        }
+        .overlay {
+            shape.strokeBorder(dark ? Color.white.opacity(0.10) : Color.black.opacity(0.05), lineWidth: 0.5)
+        }
+    }
+}
+
 private struct SettingsCardRowBody<Label: View>: View {
     let action: (() -> Void)?
     let padding: EdgeInsets
@@ -628,7 +626,7 @@ private struct SettingsCardRowBody<Label: View>: View {
         let card = label
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassListCardStyle(cornerRadius: cornerRadius)
+            .background { CaySettingsCardBackground(cornerRadius: cornerRadius) }
             .contentShape(Rectangle())
 
         if let action {

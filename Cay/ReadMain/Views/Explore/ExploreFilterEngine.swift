@@ -333,6 +333,18 @@ final class ExploreFilterEngine {
         case .openSearch(let route):
             showFilterSheet = false
             openedSearchRoute = route
+        case .openExternalURL(let url):
+            showFilterSheet = false
+            guard let target = URL(string: url),
+                  let scheme = target.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else {
+                JSToastBridge.post("无法打开该链接")
+                return
+            }
+            UIApplication.shared.open(target)
+        case .openBookInfo(let selection):
+            showFilterSheet = false
+            selectedBook = selection
         case .toast(let message):
             JSToastBridge.post(message)
         case .unsupported(let name, let url):

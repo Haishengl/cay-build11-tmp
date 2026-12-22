@@ -47,6 +47,11 @@ struct MainTabView: View {
                 settings: settings,
                 tabAppearanceSignature: tabAppearanceSignature
             )
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("cay.automation.settingsTab"))) { _ in
+                tabSelection.selectedTab = .settings
+            }
+            #endif
     }
 
     @ViewBuilder

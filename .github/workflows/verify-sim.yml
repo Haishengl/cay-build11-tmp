@@ -10,6 +10,11 @@ name: Cay 模拟器实机验证（调试页 + 发现页）
 
 on:
   workflow_dispatch:
+    inputs:
+      skip_automation:
+        description: '跳过常规自动化，仅做主题导入与设置页截图'
+        type: boolean
+        default: false
   push:
     branches: [main]
 
@@ -108,6 +113,7 @@ jobs:
           ls -la "$HOME/cay-formats"
 
       - name: 运行自动化验证（导入书源 + 调试链路 + 发现页过滤）
+        if: ${{ !inputs.skip_automation }}
         run: |
           set -e
           # macOS runner 默认没有 GNU coreutils 的 timeout，这里用 perl 实现等价的限时执行。
@@ -177,6 +183,25 @@ jobs:
           # 汇总到工作区
           cp "$HOME"/cay-verify/report-*.txt verify-artifacts/ 2>/dev/null || true
           cp sim-console-*.log verify-artifacts/ 2>/dev/null || true
+
+      - name: 导入小新11主题并截设置页
+        run: |
+          set -e
+          APP_BUNDLE="$(find build/DerivedDataSim/Build/Products -name 'Cay.app' -maxdepth 3 | head -1)"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Info.plist")
+          xcrun simctl terminate "$UDID" "$BUNDLE_ID" 2>/dev/null || true
+          sleep 1
+          SIMCTL_CHILD_CAY_AUTOMATION="formats" \
+          SIMCTL_CHILD_CAY_AUTOMATION_FORMATS="$HOME/cay-formats" \
+          SIMCTL_CHILD_CAY_AUTOMATION_STAY_SETTINGS="1" \
+          SIMCTL_CHILD_CAY_AUTOMATION_REPORT="$HOME/cay-verify/report-theme-preview.txt" \
+            xcrun simctl launch "$UDID" "$BUNDLE_ID" > "sim-console-theme-preview.log" 2>&1 || true
+          sleep 10
+          mkdir -p verify-artifacts
+          xcrun simctl io "$UDID" screenshot verify-artifacts/settings-xiaoxin11.png
+          cp "$HOME/cay-verify/report-theme-preview.txt" verify-artifacts/ 2>/dev/null || true
+          echo "--- theme preview report ---"
+          cat "$HOME/cay-verify/report-theme-preview.txt" 2>/dev/null || true
 
       - name: 截图取证
         if: always()

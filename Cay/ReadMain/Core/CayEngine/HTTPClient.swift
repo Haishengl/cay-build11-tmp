@@ -106,6 +106,43 @@ nonisolated final class HTTPClient: @unchecked Sendable {
     private let session: URLSession
     private var cache: [String: (date: Date, response: HTTPResponse)] = [:]
     private let cacheLock = OSAllocatedUnfairLock<Void>()
+    private var rateSlots: [String: Date] = [:]
+    private let rateLock = OSAllocatedUnfairLock<Void>()
+
+    private func concurrentRateDelay(for source: BookSource) -> TimeInterval {
+        guard let raw = source.concurrentRate else { return 0 }
+        let parts = raw.split(separator: "/")
+        guard parts.count == 2,
+              let count = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+              let seconds = Double(parts[1].trimmingCharacters(in: .whitespaces)),
+              count > 0, seconds > 0 else { return 0 }
+        let interval = seconds / count
+        return rateLock.withLock { () -> TimeInterval in
+            let now = Date()
+            let next = (rateSlots[source.id] ?? .distantPast).addingTimeInterval(interval)
+            let delay = max(0, next.timeIntervalSince(now))
+            rateSlots[source.id] = now.addingTimeInterval(delay + interval)
+            return delay
+        }
+    }
+
+    private func loginHeaders(for source: BookSource) -> [String: String] {
+        let store = SourceStore(sourceId: source.id)
+        var result: [String: String] = [:]
+        if let object = store.get("loginHeaders")?.objectValue {
+            for (key, value) in object where !value.text.isEmpty { result[key] = value.text }
+        }
+        if let raw = store.get("loginHeader")?.text, !raw.isEmpty {
+            for line in raw.split(separator: "\n") {
+                let parts = line.split(separator: ":", maxSplits: 1)
+                guard parts.count == 2 else { continue }
+                let key = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !key.isEmpty, !value.isEmpty { result[key] = value }
+            }
+        }
+        return result
+    }
 
     init() {
         let config = URLSessionConfiguration.default
@@ -120,6 +157,8 @@ nonisolated final class HTTPClient: @unchecked Sendable {
     
     func send(spec: CayRequestSpec, source: BookSource, ctx: RunContext,
               extraHeaders: [String: String] = [:]) async throws -> HTTPResponse {
+        let rateDelay = concurrentRateDelay(for: source)
+        if rateDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(min(rateDelay, 30) * 1_000_000_000)) }
         let urlString = render(spec.url, ctx: ctx, node: nil, baseUrl: source.baseUrl)
         let method = (spec.method ?? (spec.body == nil ? "GET" : "POST")).uppercased()
         var headers: [String: String] = [
@@ -134,6 +173,7 @@ nonisolated final class HTTPClient: @unchecked Sendable {
             if !rendered.isEmpty { headers[k] = rendered }
         }
         for (k, v) in extraHeaders where !v.isEmpty { headers[k] = v }
+        for (k, v) in loginHeaders(for: source) where !v.isEmpty { headers[k] = v }
 
         let body = spec.body.map { render($0, ctx: ctx, node: nil, baseUrl: source.baseUrl) }
         let absoluteURL = resolve(urlString, baseUrl: source.baseUrl)
@@ -141,7 +181,7 @@ nonisolated final class HTTPClient: @unchecked Sendable {
         let timeout = spec.timeout ?? source.timeout
         return try await perform(urlString: absoluteURL, method: method, headers: headers,
                                  body: body, charset: spec.charset, useCache: method == "GET",
-                                 timeout: timeout)
+                                 timeout: timeout, cookieJarEnabled: source.enabledCookieJar != false)
     }
 
     
@@ -149,7 +189,8 @@ nonisolated final class HTTPClient: @unchecked Sendable {
     func perform(urlString: String, method: String, headers: [String: String],
                  body: String?, charset: String?, useCache: Bool,
                  timeout: TimeInterval? = nil,
-                 challengeRetried: Bool = false) async throws -> HTTPResponse {
+                 challengeRetried: Bool = false,
+                 cookieJarEnabled: Bool = true) async throws -> HTTPResponse {
         let resolved = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: resolved) else { throw HTTPError.invalidURL(urlString) }
         if !NetworkMonitor.shared.allowed {
@@ -166,7 +207,7 @@ nonisolated final class HTTPClient: @unchecked Sendable {
                 allHeaders["Content-Type"] = "application/x-www-form-urlencoded"
             }
         }
-        if allHeaders["Cookie"] == nil {
+        if cookieJarEnabled && allHeaders["Cookie"] == nil {
             let cookie = CookieJar.shared.cookieString(for: url)
             if !cookie.isEmpty { allHeaders["Cookie"] = cookie }
         }
@@ -283,7 +324,7 @@ nonisolated final class HTTPClient: @unchecked Sendable {
                 if retryHeaders["User-Agent"] == nil { retryHeaders["User-Agent"] = challengeUA }
                 return try await perform(urlString: urlString, method: method, headers: retryHeaders,
                                          body: body, charset: charset, useCache: false,
-                                         timeout: timeout, challengeRetried: true)
+                                         timeout: timeout, challengeRetried: true, cookieJarEnabled: cookieJarEnabled)
             }
             throw CayChallengeError.needsVerification(host: host, kind: kind)
         }
@@ -301,7 +342,8 @@ nonisolated final class HTTPClient: @unchecked Sendable {
     
     
     func performData(urlString: String, method: String, headers: [String: String],
-                     body: Data?, timeout: TimeInterval?) async throws
+                     body: Data?, timeout: TimeInterval?,
+                     cookieJarEnabled: Bool = true) async throws
         -> (data: Data, status: Int, headers: [String: String]) {
         let resolved = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: resolved) else { throw HTTPError.invalidURL(urlString) }
@@ -310,7 +352,7 @@ nonisolated final class HTTPClient: @unchecked Sendable {
             throw HTTPError.transport("已开启「仅 Wi-Fi 联网」，当前为移动网络")
         }
         var allHeaders = headers
-        if allHeaders["Cookie"] == nil {
+        if cookieJarEnabled && allHeaders["Cookie"] == nil {
             let cookie = CookieJar.shared.cookieString(for: url)
             if !cookie.isEmpty { allHeaders["Cookie"] = cookie }
         }
@@ -442,6 +484,20 @@ nonisolated final class HTTPClient: @unchecked Sendable {
         if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") { return trimmed }
         guard let base = URL(string: baseUrl) else { return trimmed }
         return URL(string: trimmed, relativeTo: base)?.absoluteString ?? trimmed
+    }
+
+    static func splitInlineRequest(_ raw: String) -> (url: String, config: [String: Any]?) {
+        var searchStart = raw.startIndex
+        while let range = raw.range(of: ",{", range: searchStart..<raw.endIndex) {
+            let candidate = String(raw[range.upperBound...])
+            if let data = candidate.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data),
+               let dict = obj as? [String: Any] {
+                return (String(raw[..<range.lowerBound]), dict)
+            }
+            searchStart = range.upperBound
+        }
+        return (raw, nil)
     }
 
     

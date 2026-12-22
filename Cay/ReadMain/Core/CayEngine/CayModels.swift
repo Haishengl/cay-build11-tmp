@@ -158,8 +158,6 @@ nonisolated struct BookSource: Codable, Identifiable, @unchecked Sendable {
     var replaceRules: String?
     /// 自动高亮规则（cay .ctm）。
     var highlightRules: String?
-    /// 段评规则（评论协议）。
-    var ruleReview: CayOperation?
     /// 登录页地址。
     var loginUrl: String?
     /// 登录页 UI 描述（HTML）。
@@ -213,7 +211,6 @@ nonisolated struct BookSource: Codable, Identifiable, @unchecked Sendable {
         self.chapterRules = nil
         self.replaceRules = nil
         self.highlightRules = nil
-        self.ruleReview = nil
         self.loginUrl = nil
         self.loginUi = nil
         self.loginCheckJs = nil
@@ -267,7 +264,6 @@ nonisolated struct BookSource: Codable, Identifiable, @unchecked Sendable {
         chapterRules = try? c.decodeIfPresent(String.self, forKey: .chapterRules)
         replaceRules = try? c.decodeIfPresent(String.self, forKey: .replaceRules)
         highlightRules = try? c.decodeIfPresent(String.self, forKey: .highlightRules)
-        ruleReview = try? c.decodeIfPresent(CayOperation.self, forKey: .ruleReview)
         loginUrl = try? c.decodeIfPresent(String.self, forKey: .loginUrl)
         loginUi = try? c.decodeIfPresent(String.self, forKey: .loginUi)
         loginCheckJs = try? c.decodeIfPresent(String.self, forKey: .loginCheckJs)

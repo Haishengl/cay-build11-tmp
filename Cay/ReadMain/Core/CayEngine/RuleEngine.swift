@@ -40,11 +40,18 @@ nonisolated enum RuleError: LocalizedError {
     }
 }
 
+/// 规则变量存储（@put / @get），引用语义，供一次操作内多个字段规则共享。
+nonisolated final class RuleVariables: @unchecked Sendable {
+    var values: [String: JSONValue] = [:]
+    init() {}
+}
+
 nonisolated struct RuleEngine {
     var baseUrl: String
     var ctx: [String: Any]
     var js: JSEvaluating?
-    
+    var variables: RuleVariables?
+
     var listMode: Bool = false
     
     
@@ -56,9 +63,13 @@ nonisolated struct RuleEngine {
     func evaluate(_ rule: CayRule, on input: RuleInput, applyPostProcessing: Bool = true) throws -> JSONValue {
         switch rule {
         case .text(let s):
-            return try evaluateString(s, on: input)
+            let value = try evaluateString(s, on: input)
+            return applyInlineReplace(value, raw: s)
         case .object(let obj):
             var value = try evaluateString(obj.rule ?? "", on: input)
+            if applyPostProcessing {
+                value = applyInlineReplace(value, raw: obj.rule ?? "")
+            }
             guard applyPostProcessing else { return value }
             if let replace = obj.replace { value = Self.applyReplace(value, replace) }
             if let join = obj.join, case .array(let arr) = value {
@@ -96,6 +107,26 @@ nonisolated struct RuleEngine {
         }
 
         
+        if rule.hasPrefix("@get:") {
+            let body = String(rule.dropFirst("@get:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = body.components(separatedBy: "##")[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            return applyInlineReplace(variables?.values[name] ?? .null, raw: rule)
+        }
+        if rule.hasPrefix("@put:") {
+            let body = String(rule.dropFirst("@put:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let head = body.components(separatedBy: "##")[0].trimmingCharacters(in: .whitespacesAndNewlines)
+            if let eq = head.firstIndex(of: "=") {
+                let name = String(head[..<eq]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let expr = String(head[head.index(after: eq)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let value = try evaluateString(expr, on: input)
+                if !name.isEmpty { variables?.values[name] = value }
+                return applyInlineReplace(value, raw: rule)
+            }
+            let value = try evaluateString(head, on: input)
+            variables?.values["result"] = value
+            return applyInlineReplace(value, raw: rule)
+        }
+
         if let parts = Self.splitTopLevel(rule, separator: "||"), parts.count > 1 {
             for part in parts {
                 let value = try evaluateString(part, on: input)
@@ -398,5 +429,25 @@ nonisolated struct RuleEngine {
             return (try? doc.text()) ?? html
         }
         return html
+    }
+
+    /// 内嵌正则替换：`规则##正则##替换##`，末尾 `###` 表示全局替换（默认只替换首处）。
+    /// 两个 `##` 之间为正则，其后到 `###` 或结尾为替换串；仅一个 `##` 时为删除匹配。
+    private func applyInlineReplace(_ value: JSONValue, raw: String) -> JSONValue {
+        guard raw.contains("##"), !raw.hasPrefix("@js:") else { return value }
+        let markers = raw.components(separatedBy: "###")
+        let head = markers[0]
+        let pairs = head.components(separatedBy: "##")
+        guard pairs.count >= 2 else { return value }
+        var replacements: [[String]] = []
+        var idx = 1
+        while idx + 1 < pairs.count {
+            let pattern = pairs[idx]
+            let template = pairs[idx + 1]
+            if !pattern.isEmpty { replacements.append([pattern, template]) }
+            idx += 2
+        }
+        if replacements.isEmpty { return value }
+        return Self.applyReplace(value, replacements)
     }
 }

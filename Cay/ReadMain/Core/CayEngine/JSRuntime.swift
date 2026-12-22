@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import JavaScriptCore
 import SwiftSoup
 import CommonCrypto
@@ -21,6 +22,7 @@ nonisolated final class JSRuntime: JSEvaluating {
     // 当前解析内容：getString / getElement 的默认读取源
     private var pendingContent: JSONValue? = nil
     private var pendingBaseURL: String = ""
+    private var pendingResponse: HTTPResponse? = nil
 
     let context: JSContext
     private let queue = DispatchQueue(label: "cay.js.runtime")
@@ -60,6 +62,9 @@ nonisolated final class JSRuntime: JSEvaluating {
 
     private func setup() {
         pendingException = nil
+        pendingContent = nil
+        pendingBaseURL = ""
+        pendingResponse = nil
         context.exceptionHandler = { [weak self] _, exception in
             guard let self, let exception else { return }
             self.pendingException = exception
@@ -121,10 +126,11 @@ nonisolated final class JSRuntime: JSEvaluating {
             return .null
 
         case "cay.rule.eval":
-            let input = arg(0)
+            let inputArg = arg(0)
+            let input = inputArg.isNull ? (pendingContent ?? .null) : inputArg
             let rule = arg(1).text
-            
-            let engine = RuleEngine(baseUrl: source.baseUrl, ctx: [:], js: nil, allowJS: false)
+            let base = pendingBaseURL.isEmpty ? source.baseUrl : pendingBaseURL
+            let engine = RuleEngine(baseUrl: base, ctx: [:], js: nil, allowJS: false)
             return try engine.evaluateString(rule, on: .json(input))
 
         case "cay.html.select":
@@ -132,6 +138,11 @@ nonisolated final class JSRuntime: JSEvaluating {
             let selector = arg(1).text
             let attr = arg(2).text.isEmpty ? "text" : arg(2).text
             return try selectHTML(html: html, selector: selector, attr: attr)
+
+        case "cay.native.getElement":
+            let html = pendingContent?.text ?? ""
+            let selector = arg(0).text
+            return try selectHTML(html: html, selector: selector, attr: "element")
 
         case "cay.store.get":
             return store.get(arg(0).text) ?? .null
@@ -375,8 +386,10 @@ nonisolated final class JSRuntime: JSEvaluating {
         // ===== 规则解析 API =====
         case "cay.native.getStringList":
             let rule = arg(0).text
-            let input = arg(1)
-            let engine = RuleEngine(baseUrl: source.baseUrl, ctx: [:], js: nil, allowJS: false)
+            let inputArg = arg(1)
+            let input = inputArg.isNull ? (pendingContent ?? .null) : inputArg
+            let base = pendingBaseURL.isEmpty ? source.baseUrl : pendingBaseURL
+            let engine = RuleEngine(baseUrl: base, ctx: [:], js: nil, allowJS: false)
             let value = try engine.evaluateString(rule, on: .json(input))
             return .array(value.arrayValue ?? (value.text.isEmpty ? [] : [value]))
 
@@ -397,7 +410,8 @@ nonisolated final class JSRuntime: JSEvaluating {
         case "cay.native.toast":
             let msg = arg(0).text
             let isLong = arg(1).boolValue ?? false
-            JSToastBridge.post(msg, isLong: isLong)
+            let type = arg(2).text.isEmpty ? nil : arg(2).text
+            JSToastBridge.post(msg, isLong: isLong, type: type)
             return .bool(true)
 
         case "cay.native.copyText":
@@ -405,11 +419,37 @@ nonisolated final class JSRuntime: JSEvaluating {
             return .bool(true)
 
         case "cay.native.open":
-            // name/url/title/origin：交给 SourceRunner 的浏览器会话处理
+            let name = arg(0).text
+            let url = arg(1).text.isEmpty ? nil : arg(1).text
+            let title = arg(2).text.isEmpty ? nil : arg(2).text
+            let origin = arg(3).text.isEmpty ? nil : arg(3).text
+            let lower = name.lowercased()
+            if lower == "url" || lower == "bookinfo" {
+                JSOpenBridge.post(name: lower, url: url, title: title, origin: origin,
+                                  sourceKey: source.id, presentationContext: .automatic)
+                return .object(["opened": .bool(url != nil), "name": arg(0), "url": arg(1)])
+            }
+            let known = ["login", "explore", "search", "rss", "sort"].contains(lower)
+            if known {
+                JSOpenBridge.post(name: name, url: url, title: title, origin: origin,
+                                  sourceKey: source.id, presentationContext: .automatic)
+                return .object(["opened": .bool(true), "name": arg(0), "url": arg(1)])
+            }
+            if let url, !url.isEmpty {
+                JSOpenBridge.post(name: "url", url: url, title: title, origin: origin,
+                                  sourceKey: source.id, presentationContext: .automatic)
+                return .object(["opened": .bool(true), "name": arg(0), "url": arg(1)])
+            }
             return .object(["opened": .bool(false), "name": arg(0), "url": arg(1)])
 
         case "cay.native.showPhoto":
-            return .object(["photo": arg(0)])
+            let src = arg(0).text
+            guard !src.isEmpty else { return .object(["photo": arg(0), "opened": .bool(false)]) }
+            let photoSourceKey = source.id
+            Task { @MainActor in
+                CayPhotoViewerController.shared.show(url: src, sourceKey: photoSourceKey)
+            }
+            return .object(["photo": arg(0), "opened": .bool(true)])
 
         case "cay.native.startBrowser", "cay.native.startBrowserAwait":
             let request = JSBrowserRequest(
@@ -433,20 +473,118 @@ nonisolated final class JSRuntime: JSEvaluating {
             return .bool(true)
 
         case "cay.native.getVerificationCode":
-            return .string("")
+            let imageURL = arg(0).text
+            guard !imageURL.isEmpty else { return .string("") }
+            let verificationSource = source
+            let verificationBase = source.baseUrl
+            let resolvedImage = HTTPClient.shared.resolve(imageURL, baseUrl: verificationBase)
+            let preloaded = try? CayEngineHost.awaitRunner {
+                await SourceVerificationCoordinator.fetchVerificationImageData(
+                    rawUrl: imageURL, resolvedUrl: resolvedImage,
+                    source: verificationSource, baseUrl: verificationBase)
+            }
+            return .string(SourceVerificationCoordinator.shared.requestVerificationCode(
+                imageUrl: resolvedImage,
+                preloadedImageData: preloaded, source: verificationSource, baseUrl: verificationBase))
 
         case "cay.native.upLoginData":
+            let raw = arg(0).text
+            guard !raw.isEmpty else { return .bool(false) }
+            let loginStore = SourceStore(sourceId: source.id)
+            if let parsed = JSONValue.parse(raw), let object = parsed.objectValue {
+                if let header = object["loginHeader"]?.text, !header.isEmpty {
+                    loginStore.set("loginHeader", .string(header))
+                } else {
+                    loginStore.set("loginHeader", .string(raw))
+                }
+                if let headers = object["loginHeaders"] {
+                    loginStore.set("loginHeaders", headers)
+                } else {
+                    loginStore.set("loginHeaders", .object(object))
+                }
+            } else {
+                loginStore.set("loginHeader", .string(raw))
+                loginStore.remove("loginHeaders")
+            }
+            let sourceKey = source.id
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Notification.Name("JSBridgeLoginUpdated"),
+                                                object: nil, userInfo: ["sourceKey": sourceKey])
+            }
             return .bool(true)
 
         case "cay.native.reLoginView":
+            let deltaUp = arg(0).boolValue ?? false
+            let sourceKey = source.id
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Notification.Name("JSBridgeReLoginView"),
+                                                object: nil,
+                                                userInfo: ["sourceKey": sourceKey, "deltaUp": deltaUp])
+            }
+            JSOpenBridge.post(name: "login", url: nil, title: nil, origin: nil,
+                              sourceKey: sourceKey, presentationContext: .automatic,
+                              deltaUp: deltaUp)
             return .bool(true)
 
         case "cay.native.refresh":
+            let op = arg(0).text
+            let notification: String
+            switch op {
+            case "info": notification = "JSBridge_refreshBookInfo"
+            case "toc": notification = "JSBridge_refreshBookToc"
+            case "content": notification = "JSBridge_refreshContent"
+            case "explore": notification = "JSBridgeRefreshExplore"
+            case "tocUrl": notification = "JSBridge_refreshTocUrl"
+            case "book": notification = "JSBridge_reGetBook"
+            default: return .bool(false)
+            }
+            let sourceKey = source.id
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Notification.Name(notification),
+                                                object: nil, userInfo: ["sourceKey": sourceKey])
+            }
             return .bool(true)
 
         case "cay.native.clearTtsCache":
             HttpTtsAudioCache.shared.clear()
             return .bool(true)
+
+        case "cay.native.sleep":
+            let ms = min(max(arg(0).intValue ?? 0, 0), 10_000)
+            if ms > 0 { Thread.sleep(forTimeInterval: Double(ms) / 1000.0) }
+            return .null
+
+        case "cay.native.getThemeMode":
+            let dark = SystemAppearanceDispatcher.latestIsDark.value
+            return .string(dark ? "dark" : "light")
+
+        case "cay.native.unsupportedArchive":
+            throw RuleError.evaluation("当前 Cay 引擎仅内置 ZIP 解压，不支持 \(arg(0).text) 压缩包直读")
+
+        case "cay.native.legacyCrypto":
+            let encrypting = arg(0).text == "encrypt"
+            let text = arg(1).text
+            let key = Data(arg(2).text.utf8)
+            let iv = arg(3).text.isEmpty ? nil : Data(arg(3).text.utf8)
+            let algorithm = arg(4).text.uppercased()
+            let mode = algorithm.contains("ECB") ? "ECB" : "CBC"
+            let algoName = algorithm.contains("3DES") ? "3DES"
+                : (algorithm.contains("DES") ? "DES" : "AES")
+            let spec = "\(algoName)/\(mode)/PKCS7Padding"
+            let rawData: Data
+            if encrypting {
+                rawData = Data(text.utf8)
+            } else if let hex = Crypto.hexData(text), !hex.isEmpty {
+                rawData = hex
+            } else if let b64 = Self.base64Data(text) {
+                rawData = b64
+            } else {
+                rawData = Data(text.utf8)
+            }
+            let output = try Crypto.symmetric(op: encrypting ? "encrypt" : "decrypt",
+                                              algorithm: spec, key: key, iv: iv, input: rawData)
+            return .string(encrypting ? output.base64EncodedString()
+                                      : (String(data: output, encoding: .utf8) ?? Crypto.decodeGBK(output) ?? ""))
 
         // ===== 文件 / 章节 API =====
         case "cay.native.deleteFile":
@@ -603,14 +741,26 @@ nonisolated final class JSRuntime: JSEvaluating {
 
         case "cay.native.addBook":
             let payload = arg(0).text
-            let sourceID = source.id
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(
-                    name: Notification.Name("JSBridge_addBook"),
-                    object: nil,
-                    userInfo: ["sourceKey": sourceID, "payload": payload])
+            guard !payload.isEmpty else { return .bool(false) }
+            var candidates: [Data] = [Data(payload.utf8)]
+            if let obj = JSONValue.parse(payload)?.objectValue,
+               let nested = obj["book"] {
+                candidates.append(Data((JSONValue.stringify(nested) ?? "").utf8))
+                candidates.append((try? JSONSerialization.data(withJSONObject: nested.any)) ?? Data())
             }
-            return .bool(true)
+            let book = candidates.compactMap { try? JSONDecoder().decode(Book.self, from: $0) }.first
+            guard let book else { return .bool(false) }
+            let added = (try? CayEngineHost.awaitRunner {
+                await MainActor.run { BookService.shared.addBook(book) }
+            }) ?? false
+            if added {
+                let sourceKey = source.id
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: Notification.Name("JSBridge_addBook"),
+                                                    object: nil, userInfo: ["sourceKey": sourceKey])
+                }
+            }
+            return .bool(added)
 
         case "cay.native.openVideoPlayer":
             JSOpenBridge.post(name: "video", url: arg(0).text, title: arg(1).text,
@@ -625,15 +775,41 @@ nonisolated final class JSRuntime: JSEvaluating {
             return .string(source.baseUrl)
 
         case "cay.native.getResponse":
-            return .object(["body": .string(""), "code": .number(0)])
+            guard let response = pendingResponse else {
+                return .object(["body": .string(""), "code": .number(0)])
+            }
+            return .object([
+                "body": .string(response.body),
+                "status": .number(Double(response.status)),
+                "code": .number(Double(response.status)),
+                "url": .string(response.url),
+                "headers": .object(response.headers.reduce(into: [String: JSONValue]()) { $0[$1.key] = .string($1.value) })
+            ])
 
         case "cay.native.setResponseBase64":
-            // TTS 响应替换仅在朗读源 loginCheckJs 环境生效（见 CayTtsSynthesizer）
-            return .bool(false)
+            guard let b64 = arg(0).text as String?, !b64.isEmpty,
+                  let data = Data(base64Encoded: b64),
+                  let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                return .bool(false)
+            }
+            guard pendingResponse != nil else { return .bool(false) }
+            pendingResponse?.body = text
+            return .bool(true)
 
         case "cay.native.webSocket":
-            // WebSocket TTS 会话在朗读源 URL 规则中由 AnalyzeUrl 处理
-            return .object(["mode": .string("websocket"), "config": arg(0)])
+            let config = arg(0)
+            guard let object = config.objectValue else {
+                throw RuleError.evaluation("cay.webSocket 需要配置对象")
+            }
+            let scheme = URL(string: object["url"]?.text ?? "")?.scheme?.lowercased()
+            guard scheme == "ws" || scheme == "wss" else {
+                throw RuleError.evaluation("cay.webSocket 配置缺少合法的 ws:// 或 wss:// url")
+            }
+            guard let json = JSONValue.stringify(config) else {
+                throw RuleError.evaluation("cay.webSocket 配置序列化失败")
+            }
+            let encoded = Data(json.utf8).base64EncodedString()
+            return .string("cayws:" + encoded)
 
         case "cay.native.importScript":
             let rawPath = arg(0).text
@@ -857,7 +1033,7 @@ nonisolated final class JSRuntime: JSEvaluating {
         let options = try WebViewOpenOptions.parse(opts)
         CayLog.info("script", "[\(source.name)] 打开网页登录：\(options.url)"
                     + (options.hasUntilCookie ? "（等待 Cookie：\(options.untilCookieNames.joined(separator: ",")))" : ""))
-        let result: (url: String, cookies: String)
+        let result: (url: String, cookies: String, html: String)
         do {
             result = try host.presentLogin(
                 url: options.url,
@@ -874,20 +1050,33 @@ nonisolated final class JSRuntime: JSEvaluating {
         CayLog.info("script", "[\(source.name)] 网页登录结束：\(result.url)")
         return .object([
             "url": .string(result.url),
-            "cookies": .string(result.cookies)
+            "cookies": .string(result.cookies),
+            "html": .string(result.html)
         ])
     }
 
     private func performHTTP(opts: [String: JSONValue]) throws -> JSONValue {
         let rawURL = opts["url"]?.text ?? ""
         guard !rawURL.isEmpty else { throw HTTPError.invalidURL(rawURL) }
-        let url = HTTPClient.shared.resolve(rawURL, baseUrl: source.baseUrl)
-        let method = (opts["method"]?.text ?? "GET").uppercased()
+        let (cleanURL, inline) = HTTPClient.splitInlineRequest(rawURL)
+        let url = HTTPClient.shared.resolve(cleanURL, baseUrl: source.baseUrl)
+        var method = (opts["method"]?.text ?? "GET").uppercased()
         var headerMap: [String: String] = [:]
         for (k, v) in opts["headers"]?.objectValue ?? [:] { headerMap[k] = v.text }
-        let body = opts["body"]?.text
-        let charset = opts["charset"]?.text
-        let timeout = opts["timeout"]?.doubleValue
+        var body = opts["body"]?.text
+        var charset = opts["charset"]?.text
+        var timeout = opts["timeout"]?.doubleValue
+        if let inline {
+            if let m = inline["method"] as? String { method = m.uppercased() }
+            if let b = inline["body"] as? String { body = b }
+            if let c = inline["charset"] as? String { charset = c }
+            if let t = inline["timeout"] as? NSNumber { timeout = t.doubleValue }
+            let hs = inline["headers"] as? [String: Any] ?? inline
+            for (k, v) in hs {
+                if let s = v as? String { headerMap[k] = s }
+                else if let n = v as? NSNumber { headerMap[k] = n.stringValue }
+            }
+        }
         
         
         let effectiveTimeout = timeout.map { max($0, 1) } ?? max(RuntimeConfig.timeout, 5)
@@ -1087,6 +1276,7 @@ nonisolated final class JSRuntime: JSEvaluating {
     }
 
     private func callFunctionSync(name: String, ctx: [String: Any], parse: Bool, response: HTTPResponse?) throws -> JSONValue {
+        pendingResponse = response
         callDeadline = DispatchTime.now() + .nanoseconds(Int(callTimeout * 1_000_000_000))
         defer { callDeadline = nil }
         guard let fn = context.objectForKeyedSubscript(name), !fn.isUndefined else {
@@ -1343,6 +1533,7 @@ nonisolated final class JSRuntime: JSEvaluating {
             post: function (url, body, headers, timeout) { return http.request({ url: String(url), method: "POST", body: body, headers: headers || null, timeout: timeout }); },
             head: function (url, headers, timeout) { return http.request({ url: String(url), method: "HEAD", headers: headers || null, timeout: timeout }); },
             put: function (key, value) { return host("cay.store.set", String(key), value); },
+            remove: function (key) { return host("cay.store.remove", String(key)); },
             // --- UI 交互 ---
             open: function (name, url, title, origin) { return host("cay.native.open", String(name), url || null, title || null, origin || null); },
             openUrl: function (url) { return host("cay.native.open", "url", String(url), null, null); },
@@ -1353,8 +1544,8 @@ nonisolated final class JSRuntime: JSEvaluating {
             copyText: function (text) { return host("cay.native.copyText", String(text)); },
             getCookie: function (tag, key) { return host("cay.native.getCookie", String(tag === undefined ? "" : tag), key === undefined ? "" : String(key)); },
             getVerificationCode: function (imageUrl) { return host("cay.native.getVerificationCode", String(imageUrl)); },
-            toast: function (msg) { host("cay.native.toast", typeof msg === "string" ? msg : format([msg]), false); },
-            longToast: function (msg) { host("cay.native.toast", typeof msg === "string" ? msg : format([msg]), true); },
+            toast: function (msg, type) { host("cay.native.toast", typeof msg === "string" ? msg : format([msg]), false, type == null ? null : String(type)); },
+            longToast: function (msg, type) { host("cay.native.toast", typeof msg === "string" ? msg : format([msg]), true, type == null ? null : String(type)); },
             log: function () { host("cay.log", "info", format(Array.prototype.slice.call(arguments))); },
             logType: function (v) { host("cay.log", typeof v, format([v])); },
             // --- 登录/刷新控制 ---
@@ -1376,7 +1567,7 @@ nonisolated final class JSRuntime: JSEvaluating {
             getString: function (rule, content, isUrl) { return host("cay.rule.eval", content === undefined || content === null ? null : content, String(rule), !!isUrl); },
             getStringList: function (rule, content, isUrl) { return host("cay.native.getStringList", String(rule), content === undefined ? null : content, !!isUrl); },
             setContent: function (content, baseUrl) { return host("cay.native.setContent", content, baseUrl || null); },
-            getElement: function (rule) { return host("cay.html.select", "", String(rule), "element"); },
+            getElement: function (rule) { return host("cay.native.getElement", String(rule)); },
             getElements: function (rule) { return host("cay.native.getElements", String(rule)); },
             // --- WebView 网络 ---
             webView: function (html, url, js, cacheFirst) { return host("cay.native.webView", html || null, url || null, js || null, !!cacheFirst); },
@@ -1397,11 +1588,18 @@ nonisolated final class JSRuntime: JSEvaluating {
             getReadBookConfigMap: function () { return host("cay.native.getReadBookConfigMap"); },
             getThemeConfig: function () { return host("cay.native.getThemeConfig"); },
             getThemeConfigMap: function () { return host("cay.native.getThemeConfigMap"); },
+            getThemeMode: function () { return host("cay.native.getThemeMode"); },
             // --- 脚本/缓存/文件 ---
             importScript: function (path) { return host("cay.native.importScript", String(path)); },
             cacheFile: function (url, saveTime) { return host("cay.native.cacheFile", String(url), saveTime === undefined ? null : saveTime); },
             getStringContent: function (url, path, charset) { return host("cay.native.getArchiveString", String(url), String(path), charset || null); },
             getByteArrayContent: function (url, path) { return host("cay.native.getArchiveBytes", String(url), String(path)); },
+            getZipStringContent: function (url, path, charset) { return host("cay.native.getArchiveString", String(url), String(path), charset || null); },
+            getZipByteArrayContent: function (url, path) { return host("cay.native.getArchiveBytes", String(url), String(path)); },
+            getRarStringContent: function () { return host("cay.native.unsupportedArchive", "RAR"); },
+            get7zStringContent: function () { return host("cay.native.unsupportedArchive", "7z"); },
+            getFile: function (p, charset) { return host("cay.native.readTxtFile", String(p), charset || null); },
+            readFile: function (p, charset) { return host("cay.native.readTxtFile", String(p), charset || null); },
             downloadFile: function (url) { return host("cay.native.downloadFile", String(url)); },
             unArchiveFile: function (p) { return host("cay.native.unArchive", String(p)); },
             unzipFile: function (p) { return host("cay.native.unArchive", String(p)); },
@@ -1435,17 +1633,25 @@ nonisolated final class JSRuntime: JSEvaluating {
             digestBase64Str: function (data, algorithm) { return host("cay.native.digestBase64", String(algorithm), String(data)); },
             HMacHex: function (data, algorithm, key) { return host("cay.crypto.hmac", String(algorithm), String(key), String(data)); },
             HMacBase64: function (data, algorithm, key) { return host("cay.native.hmacBase64", String(algorithm), String(key), String(data)); },
+            aesDecodeToString: function (t, k, iv) { return host("cay.native.legacyCrypto", "decrypt", String(t), String(k), iv || null, "AES/CBC/PKCS7Padding"); },
+            aesBase64DecodeToString: function (t, k, iv) { return host("cay.native.legacyCrypto", "decrypt", String(t), String(k), iv || null, "AES/CBC/PKCS7Padding"); },
+            aesEncodeToBase64String: function (t, k, iv) { return host("cay.native.legacyCrypto", "encrypt", String(t), String(k), iv || null, "AES/CBC/PKCS7Padding"); },
+            desDecodeToString: function (t, k, iv) { return host("cay.native.legacyCrypto", "decrypt", String(t), String(k), iv || null, "DES/CBC/PKCS7Padding"); },
+            tripleDESDecodeStr: function (t, k, iv) { return host("cay.native.legacyCrypto", "decrypt", String(t), String(k), iv || null, "3DES/CBC/PKCS7Padding"); },
             createSymmetricCrypto: function (algorithm, key, iv) {
                 const spec = { key: byteValue(key) };
                 const keyIV = byteValue(iv);
                 const call = function (op, data) { return host("cay.native.symCrypt", op, String(algorithm), spec, keyIV, byteValue(data), true); };
+                const hex = function (data) { return Array.prototype.map.call(new Uint8Array(data), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); };
                 return Object.freeze({
                     encrypt: function (d) { return call("encrypt", d); },
                     decrypt: function (d) { return call("decrypt", d); },
                     encryptStr: function (d) { return call("encryptStr", d); },
                     decryptStr: function (d) { return call("decryptStr", d); },
                     encryptBase64: function (d) { return call("encryptBase64", d); },
-                    decryptBase64: function (d) { return call("decryptBase64", d); }
+                    decryptBase64: function (d) { return call("decryptBase64", d); },
+                    encryptHex: function (d) { return hex(call("encrypt", d)); },
+                    decryptHex: function (d) { return call("decryptStr", d); }
                 });
             },
             createAsymmetricCrypto: function (algorithm) {
@@ -1461,7 +1667,9 @@ nonisolated final class JSRuntime: JSEvaluating {
                     encryptStr: function (d, usePublicKey) { return call("encryptStr", d, usePublicKey); },
                     decryptStr: function (d, usePublicKey) { return call("decryptStr", d, usePublicKey); },
                     encryptBase64: function (d, usePublicKey) { return call("encryptBase64", d, usePublicKey); },
-                    decryptBase64: function (d, usePublicKey) { return call("decryptBase64", d, usePublicKey); }
+                    decryptBase64: function (d, usePublicKey) { return call("decryptBase64", d, usePublicKey); },
+                    encryptHex: function (d, usePublicKey) { return call("encrypt", d, usePublicKey).map(function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); },
+                    decryptHex: function (d, usePublicKey) { return call("decryptStr", d, usePublicKey); }
                 };
                 return Object.freeze(api);
             },
@@ -1485,6 +1693,7 @@ nonisolated final class JSRuntime: JSEvaluating {
             t2s: function (t) { return host("cay.native.t2s", String(t)); },
             s2t: function (t) { return host("cay.native.s2t", String(t)); },
             toNumChapter: function (s) { return host("cay.native.toNumChapter", String(s)); },
+            sleep: function (ms) { return host("cay.native.sleep", ms); },
             timeFormat: function (t, f) { return host("cay.time.format", t, f === undefined ? "" : String(f)); },
             timeFormatUTC: function (t, f, sh) { return host("cay.native.timeFormatUTC", t, String(f), sh || 0); },
             htmlFormat: function (s) { return host("cay.native.htmlFormat", String(s)); },
@@ -1643,7 +1852,9 @@ nonisolated enum Crypto {
         switch algorithm {
         case "md5": algo = CCHmacAlgorithm(kCCHmacAlgMD5); length = Int(CC_MD5_DIGEST_LENGTH)
         case "sha1": algo = CCHmacAlgorithm(kCCHmacAlgSHA1); length = Int(CC_SHA1_DIGEST_LENGTH)
+        case "sha224": algo = CCHmacAlgorithm(kCCHmacAlgSHA224); length = Int(CC_SHA224_DIGEST_LENGTH)
         case "sha256": algo = CCHmacAlgorithm(kCCHmacAlgSHA256); length = Int(CC_SHA256_DIGEST_LENGTH)
+        case "sha384": algo = CCHmacAlgorithm(kCCHmacAlgSHA384); length = Int(CC_SHA384_DIGEST_LENGTH)
         case "sha512": algo = CCHmacAlgorithm(kCCHmacAlgSHA512); length = Int(CC_SHA512_DIGEST_LENGTH)
         default: throw RuleError.evaluation("不支持的 HMAC 算法：\(algorithm)")
         }
@@ -1663,7 +1874,7 @@ nonisolated enum Crypto {
         let rawMode = (options["mode"]?.text ?? "cbc").lowercased()
         let mode: String
         if rawMode.contains("gcm") {
-            throw RuleError.evaluation("当前环境不支持 GCM")
+            mode = "gcm"
         } else if rawMode.contains("ecb") {
             mode = "ecb"
         } else if rawMode.contains("cbc") {
@@ -1684,6 +1895,9 @@ nonisolated enum Crypto {
         }
         guard [16, 24, 32].contains(keyData.count) else {
             throw RuleError.evaluation("AES key 长度必须为 16/24/32 字节")
+        }
+        if mode == "gcm" {
+            return try aesGCM(op: op, keyData: keyData, options: options)
         }
         
         
@@ -1743,31 +1957,81 @@ nonisolated enum Crypto {
         }
     }
 
+    /// AES-GCM：加密输出 nonce(12B) || ciphertext || tag；
+    /// 解密若 ivPrefix=true 则从前 12 字节取 nonce，否则取 options["iv"]。
+    private static func aesGCM(op: String, keyData: Data, options: [String: JSONValue]) throws -> String {
+        guard let input = options["input"]?.text else { throw RuleError.evaluation("AES 缺少 input") }
+        let inputEncoding = options["inputEncoding"]?.text ?? (op == "encrypt" ? "utf8" : "base64")
+        let outputEncoding = options["outputEncoding"]?.text ?? (op == "encrypt" ? "base64" : "utf8")
+        let ivEncoding = options["ivEncoding"]?.text ?? "utf8"
+        guard let inputData = decodeBytes(input, encoding: inputEncoding) else {
+            throw RuleError.evaluation("AES 输入解码失败")
+        }
+        let key = SymmetricKey(data: keyData)
+        if op == "encrypt" {
+            let sealed = try AES.GCM.seal(inputData, using: key)
+            guard let combined = sealed.combined else { throw RuleError.evaluation("AES-GCM 封装失败") }
+            let out = Data(combined)
+            switch outputEncoding {
+            case "base64": return out.base64EncodedString()
+            case "hex": return out.map { String(format: "%02x", $0) }.joined()
+            default: return String(data: out, encoding: .utf8) ?? ""
+            }
+        }
+        let usesCipherPrefix = options["ivPrefix"]?.boolValue == true
+        let nonceData: Data
+        let cipherData: Data
+        if usesCipherPrefix {
+            guard inputData.count > 12 else { throw RuleError.evaluation("AES-GCM 密文长度不足，无法取前置 nonce") }
+            nonceData = inputData.prefix(12)
+            cipherData = inputData.dropFirst(12)
+        } else {
+            guard let ivText = options["iv"]?.text,
+                  let decoded = decodeBytes(ivText, encoding: ivEncoding),
+                  decoded.count == 12 else {
+                throw RuleError.evaluation("AES-GCM 解密需要 12 字节 iv 或 ivPrefix=true")
+            }
+            nonceData = decoded
+            cipherData = inputData
+        }
+        let box = try AES.GCM.SealedBox(combined: nonceData + cipherData)
+        let plain = try AES.GCM.open(box, using: key)
+        switch outputEncoding {
+        case "base64": return plain.base64EncodedString()
+        case "hex": return plain.map { String(format: "%02x", $0) }.joined()
+        default: return String(data: plain, encoding: .utf8) ?? ""
+        }
+    }
+
     // MARK: - 高级加密对象所用原语
 
     static func symmetric(op: String, algorithm: String, key: Data, iv: Data?, input: Data) throws -> Data {
         let upper = algorithm.uppercased()
         let algo: CCAlgorithm
-        var expectedKey: Int
+        var keyData = key
         if upper.contains("3DES") {
-            algo = CCAlgorithm(kCCAlgorithm3DES); expectedKey = 24
+            algo = CCAlgorithm(kCCAlgorithm3DES)
+            if keyData.count < 24 { keyData.append(Data(repeating: 0, count: 24 - keyData.count)) }
+            else if keyData.count > 24 { keyData = keyData.prefix(24) }
         } else if upper.contains("DES") {
-            algo = CCAlgorithm(kCCAlgorithmDES); expectedKey = 8
+            algo = CCAlgorithm(kCCAlgorithmDES)
+            if keyData.count < 8 { keyData.append(Data(repeating: 0, count: 8 - keyData.count)) }
+            else if keyData.count > 8 { keyData = keyData.prefix(8) }
         } else {
-            algo = CCAlgorithm(kCCAlgorithmAES); expectedKey = 32
+            algo = CCAlgorithm(kCCAlgorithmAES)
+            let valid = [16, 24, 32]
+            if !valid.contains(keyData.count) {
+                let target = valid.first { $0 > keyData.count } ?? 32
+                keyData.append(Data(repeating: 0, count: target - keyData.count))
+            }
+            if keyData.count > 32 { keyData = keyData.prefix(32) }
         }
         var options: CCOptions = 0
         let ecb = upper.contains("ECB")
         if ecb { options |= CCOptions(kCCOptionECBMode) }
         if !upper.contains("NOPADDING") { options |= CCOptions(kCCOptionPKCS7Padding) }
 
-        var keyData = key
-        if keyData.count < expectedKey {
-            keyData.append(Data(repeating: 0, count: expectedKey - keyData.count))
-        } else if keyData.count > expectedKey {
-            keyData = keyData.prefix(expectedKey)
-        }
-        let ivData = (iv ?? Data()).prefix(kCCBlockSizeAES128)
+        let ivData = (iv ?? Data()).prefix(algo == kCCAlgorithmDES || algo == kCCAlgorithm3DES ? kCCBlockSizeDES : kCCBlockSizeAES128)
         let operation = CCOperation(op == "encrypt" ? kCCEncrypt : kCCDecrypt)
         let bufferSize = input.count + kCCBlockSizeAES128 * 2
         var output = Data(count: bufferSize)

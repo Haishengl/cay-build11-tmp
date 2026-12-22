@@ -123,11 +123,14 @@ struct SourceDebugView: View {
                     }
                 }
                 .font(.subheadline.weight(.medium))
+                .foregroundStyle(viewModel.isRunning ? .red : .primary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
+                .background {
+                    CaySettingsCardBackground(cornerRadius: 10)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(viewModel.isRunning ? .red : .accentColor)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)

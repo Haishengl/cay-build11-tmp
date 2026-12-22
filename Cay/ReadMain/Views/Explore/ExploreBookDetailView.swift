@@ -307,6 +307,18 @@ struct BookDetailView: View {
                   key == currentKey else { return }
             refreshBookInfo()
         }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("JSBridge_reGetBook"))) { notification in
+            guard let currentKey = bookSource?.id,
+                  let key = notification.userInfo?["sourceKey"] as? String,
+                  key == currentKey else { return }
+            refreshBookInfo()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("JSBridge_refreshTocUrl"))) { notification in
+            guard let currentKey = bookSource?.id,
+                  let key = notification.userInfo?["sourceKey"] as? String,
+                  key == currentKey else { return }
+            Task { await loadChapters(needRefresh: true) }
+        }
         .onDisappear {
             refreshTask?.cancel()
             refreshTask = nil

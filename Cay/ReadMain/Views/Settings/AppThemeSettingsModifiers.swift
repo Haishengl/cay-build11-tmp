@@ -31,8 +31,6 @@ private struct AppThemeSettingsLifecycleModifier: ViewModifier {
 }
 
 private struct AppThemeSettingsPresentationsModifier: ViewModifier {
-    @Binding var showingSaveDialog: Bool
-    @Binding var newThemeName: String
     @Binding var showingDeleteConfirm: Bool
     @Binding var themeToDelete: AppTheme?
     @Binding var showingRenameDialog: Bool
@@ -40,17 +38,11 @@ private struct AppThemeSettingsPresentationsModifier: ViewModifier {
     @Binding var renameText: String
     @Binding var importErrorMessage: String?
     @Binding var showingImportError: Bool
-    let saveNewTheme: () -> Void
     let confirmDeleteTheme: () -> Void
     let renameTheme: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .alert("保存主题", isPresented: $showingSaveDialog) {
-                TextField("主题名称", text: $newThemeName)
-                Button("保存", action: saveNewTheme)
-                Button("取消", role: .cancel) { }
-            }
             .alert("删除主题", isPresented: $showingDeleteConfirm) {
                 Button("删除", role: .destructive, action: confirmDeleteTheme)
                 Button("取消", role: .cancel) { themeToDelete = nil }
@@ -86,8 +78,6 @@ extension View {
     }
 
     func appThemeSettingsPresentations(
-        showingSaveDialog: Binding<Bool>,
-        newThemeName: Binding<String>,
         showingDeleteConfirm: Binding<Bool>,
         themeToDelete: Binding<AppTheme?>,
         showingRenameDialog: Binding<Bool>,
@@ -95,13 +85,10 @@ extension View {
         renameText: Binding<String>,
         importErrorMessage: Binding<String?>,
         showingImportError: Binding<Bool>,
-        saveNewTheme: @escaping () -> Void,
         confirmDeleteTheme: @escaping () -> Void,
         renameTheme: @escaping () -> Void
     ) -> some View {
         modifier(AppThemeSettingsPresentationsModifier(
-            showingSaveDialog: showingSaveDialog,
-            newThemeName: newThemeName,
             showingDeleteConfirm: showingDeleteConfirm,
             themeToDelete: themeToDelete,
             showingRenameDialog: showingRenameDialog,
@@ -109,7 +96,6 @@ extension View {
             renameText: renameText,
             importErrorMessage: importErrorMessage,
             showingImportError: showingImportError,
-            saveNewTheme: saveNewTheme,
             confirmDeleteTheme: confirmDeleteTheme,
             renameTheme: renameTheme
         ))

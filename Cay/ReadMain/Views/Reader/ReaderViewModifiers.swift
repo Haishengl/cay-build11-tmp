@@ -417,6 +417,18 @@ struct ReaderAuxiliaryPresentationModifier: ViewModifier {
                       key == currentKey else { return }
                 Task { await vm.refreshCurrentChapter() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("JSBridge_refreshTocUrl"))) { notification in
+                guard let currentKey = vm.currentBookSource?.id,
+                      let key = notification.userInfo?["sourceKey"] as? String,
+                      key == currentKey else { return }
+                Task { await vm.refreshChapterList() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("JSBridge_reGetBook"))) { notification in
+                guard let currentKey = vm.currentBookSource?.id,
+                      let key = notification.userInfo?["sourceKey"] as? String,
+                      key == currentKey else { return }
+                Task { await vm.refreshCurrentChapter() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("JSBridgeStartBrowser"))) { notification in
                 guard let request = notification.userInfo?["request"] as? JSBrowserRequest else {
                     return

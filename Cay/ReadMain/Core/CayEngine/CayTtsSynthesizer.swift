@@ -39,6 +39,25 @@ nonisolated enum CayTtsSynthesizer {
             source: caySource(from: tts), text: speakText, speed: speakSpeed
         )
 
+        if let wsConfig = plan.webSocketConfig {
+            let audio = try await CayTtsWebSocketSession.run(
+                config: wsConfig, source: tts, speakText: speakText, speakSpeed: speakSpeed
+            )
+            let contentType = (wsConfig["contentType"] as? String) ?? "audio/mpeg"
+            if let pattern = tts.contentType?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !pattern.isEmpty,
+               let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+               regex.firstMatch(in: contentType, range: NSRange(location: 0, length: (contentType as NSString).length)) == nil {
+                throw NSError(domain: "CayTts", code: -2,
+                              userInfo: [NSLocalizedDescriptionKey: "TTS_INVALID_CONTENT_TYPE:\(contentType)"])
+            }
+            guard !audio.isEmpty else {
+                throw NSError(domain: "CayTts", code: -4,
+                              userInfo: [NSLocalizedDescriptionKey: "TTS_EMPTY_AUDIO"])
+            }
+            return audio
+        }
+
         var headers = plan.headers
         if headers["User-Agent"] == nil {
             headers["User-Agent"] = HTTPClient.defaultUA

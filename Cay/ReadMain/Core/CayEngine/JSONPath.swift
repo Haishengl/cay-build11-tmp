@@ -11,6 +11,7 @@ nonisolated struct JSONPath {
         case deepWildcard
         case multiKeys([String])
         case slice(Int?, Int?)
+        case predicate(String)
     }
 
     private var steps: [Step] = []
@@ -49,7 +50,10 @@ nonisolated struct JSONPath {
             if ch == "[" {
                 guard let close = text[i...].firstIndex(of: "]") else { failed = true; break }
                 let inner = String(text[text.index(after: i)..<close]).trimmingCharacters(in: .whitespaces)
-                if inner == "*" {
+                if inner.hasPrefix("?(") && inner.hasSuffix(")") {
+                    let cond = String(inner.dropFirst(2).dropLast()).trimmingCharacters(in: .whitespaces)
+                    if !cond.isEmpty { steps.append(.predicate(cond)) } else { failed = true }
+                } else if inner == "*" {
                     steps.append(.wildcard)
                 } else if inner.hasPrefix("'") || inner.hasPrefix("\"") {
                     let keys = inner.split(separator: ",").map {
@@ -117,6 +121,12 @@ nonisolated struct JSONPath {
                         let e = min(arr.count, end ?? arr.count)
                         if s < e { next.append(contentsOf: arr[s..<e]) }
                     }
+                case .predicate(let cond):
+                    if let arr = node.arrayValue {
+                        next.append(contentsOf: arr.filter { Self.match($0, condition: cond) })
+                    } else if let obj = node.objectValue {
+                        next.append(contentsOf: obj.keys.sorted().compactMap { obj[$0] }.filter { Self.match($0, condition: cond) })
+                    }
                 }
             }
             current = next
@@ -144,5 +154,45 @@ nonisolated struct JSONPath {
             for v in arr { out.append(v); out.append(contentsOf: collectAll(v)) }
         }
         return out
+    }
+
+    /// 支持 `[?(@.key==值)]`、`[?(@.key!='值')]`、`[?(@.key>3)]`、`[?(@.key contains 'x')]` 等。
+    private static func match(_ value: JSONValue, condition: String) -> Bool {
+        let operators = ["contains", "!=", ">=", "<=", "==", ">", "<"]
+        guard let op = operators.first(where: { condition.contains($0) }) else { return false }
+        let parts = condition.split(separator: op, maxSplits: 1).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard parts.count == 2 else { return false }
+        let lhsPath = parts[0].hasPrefix("@") ? String(parts[0].dropFirst()) : parts[0]
+        let lhs = JSONPath(lhsPath).evaluate(on: value).first
+        let rhs = parseLiteral(parts[1])
+        switch op {
+        case "==": return lhs == rhs
+        case "!=": return lhs != nil && lhs != rhs
+        case "contains":
+            guard let l = lhs?.stringValue, let r = rhs?.stringValue else { return false }
+            return l.contains(r)
+        case ">", "<", ">=", "<=":
+            guard let l = lhs?.doubleValue, let r = rhs?.doubleValue else { return false }
+            switch op {
+            case ">": return l > r
+            case "<": return l < r
+            case ">=": return l >= r
+            default: return l <= r
+            }
+        default: return false
+        }
+    }
+
+    private static func parseLiteral(_ raw: String) -> JSONValue? {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("'") && t.hasSuffix("'") { return .string(String(t.dropFirst().dropLast())) }
+        if t.hasPrefix("\"") && t.hasSuffix("\"") { return .string(String(t.dropFirst().dropLast())) }
+        if t == "true" { return .bool(true) }
+        if t == "false" { return .bool(false) }
+        if t == "null" { return .null }
+        if let n = Double(t) { return .number(n) }
+        return .string(t)
     }
 }

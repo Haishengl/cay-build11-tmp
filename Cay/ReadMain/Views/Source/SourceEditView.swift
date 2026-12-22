@@ -72,7 +72,13 @@ struct SourceEditView: View {
             if existing.detail != nil { sections.insert(.bookInfo) }
             if existing.toc != nil { sections.insert(.toc) }
             if existing.content != nil { sections.insert(.content) }
-            if existing.ruleReview != nil { sections.insert(.review) }
+            if let comments = existing.comments,
+               [comments.paragraphCounts, comments.paragraphList, comments.replies,
+                comments.hot, comments.chapter, comments.authorNote]
+                .compactMap({ $0?.request?.urlString })
+                .contains(where: { !$0.isEmpty }) {
+                sections.insert(.review)
+            }
             _expandedSections = State(initialValue: sections)
         }
     }
@@ -165,9 +171,10 @@ struct SourceEditView: View {
                      r?.imageStyle, r?.imageDecode, r?.payAction, r?.callBackJs] as [String?])
                 .compactMap { $0 }.filter { !$0.isEmpty }.count
         case .review:
-            let r = source.ruleReview
-            return ([r?.listText, r?.name, r?.author, r?.intro] as [String?])
-                .compactMap { $0 }.filter { !$0.isEmpty }.count
+            guard let c = source.comments else { return 0 }
+            return [c.paragraphCounts, c.paragraphList, c.replies, c.hot, c.chapter, c.authorNote]
+                .compactMap { $0?.request?.urlString }
+                .filter { !$0.isEmpty }.count
         }
     }
     
@@ -250,7 +257,7 @@ struct SourceEditView: View {
         source.toc = cleanRule(source.toc)
         source.content = cleanRule(source.content)
         source.explore = cleanRule(source.explore)
-        source.ruleReview = cleanRule(source.ruleReview)
+        source.comments = cleanRule(source.comments)
         
         // 保存源变量（新建与编辑均落盘至 CayStateStore）
         if !isCreate && source.id != originalUrl {
@@ -491,21 +498,16 @@ struct SourceEditView: View {
         .glassListMultiRowSection()
     }
     
-    // MARK: - 书评规则
+    // MARK: - 段评规则
     private var reviewRuleSection: some View {
-        SectionToggle(title: "书评规则", section: .review, filledCount: filledCount(for: .review), expandedSections: $expandedSections) {
+        SectionToggle(title: "段评规则", section: .review, filledCount: filledCount(for: .review), expandedSections: $expandedSections) {
             Group {
-                let rr = reviewRuleProxy
-                RuleTextField("书评URL", key: "reviewUrl", text: rr.reviewUrl, hint: "书评列表URL")
-                RuleTextField("头像", key: "avatarRule", text: rr.avatarRule, hint: "头像提取规则")
-                RuleTextField("内容", key: "contentRule", text: rr.contentRule, hint: "评论内容规则")
-                RuleTextField("发布时间", key: "postTimeRule", text: rr.postTimeRule, hint: "发布时间规则")
-                RuleTextField("引用URL", key: "reviewQuoteUrl", text: rr.reviewQuoteUrl, hint: "引用评论URL")
-                RuleTextField("点赞URL", key: "voteUpUrl", text: rr.voteUpUrl, hint: "点赞URL")
-                RuleTextField("点踩URL", key: "voteDownUrl", text: rr.voteDownUrl, hint: "点踩URL")
-                RuleTextField("发评论URL", key: "postReviewUrl", text: rr.postReviewUrl, hint: "发布评论URL")
-                RuleTextField("引用评论URL", key: "postQuoteUrl", text: rr.postQuoteUrl, hint: "发布引用评论URL")
-                RuleTextField("删除URL", key: "deleteUrl", text: rr.deleteUrl, hint: "删除评论URL")
+                RuleTextField("段评数量URL", key: "paragraphCounts", text: commentRuleBinding(\.paragraphCounts), hint: "段落评论数接口")
+                RuleTextField("段评列表URL", key: "paragraphList", text: commentRuleBinding(\.paragraphList), hint: "段落评论列表接口")
+                RuleTextField("回复URL", key: "replies", text: commentRuleBinding(\.replies), hint: "评论回复接口")
+                RuleTextField("热门段评URL", key: "hot", text: commentRuleBinding(\.hot), hint: "热门评论接口")
+                RuleTextField("本章段评URL", key: "chapter", text: commentRuleBinding(\.chapter), hint: "章节评论列表接口")
+                RuleTextField("作者的话URL", key: "authorNote", text: commentRuleBinding(\.authorNote), hint: "作者的话接口")
             }
         }
         .glassListMultiRowSection()
@@ -1920,34 +1922,22 @@ extension SourceEditView {
     }
 }
 
-// MARK: - ReviewRule Binding Proxy
-
-struct ReviewRuleBindings {
-    var reviewUrl: Binding<String>
-    var avatarRule: Binding<String>
-    var contentRule: Binding<String>
-    var postTimeRule: Binding<String>
-    var reviewQuoteUrl: Binding<String>
-    var voteUpUrl: Binding<String>
-    var voteDownUrl: Binding<String>
-    var postReviewUrl: Binding<String>
-    var postQuoteUrl: Binding<String>
-    var deleteUrl: Binding<String>
-}
+// MARK: - CommentRule Binding Proxy
 
 extension SourceEditView {
-    var reviewRuleProxy: ReviewRuleBindings {
-        ReviewRuleBindings(
-            reviewUrl: ruleBinding(\BookSource.ruleReview, "reviewUrl"),
-            avatarRule: ruleBinding(\BookSource.ruleReview, "avatarRule"),
-            contentRule: ruleBinding(\BookSource.ruleReview, "contentRule"),
-            postTimeRule: ruleBinding(\BookSource.ruleReview, "postTimeRule"),
-            reviewQuoteUrl: ruleBinding(\BookSource.ruleReview, "reviewQuoteUrl"),
-            voteUpUrl: ruleBinding(\BookSource.ruleReview, "voteUpUrl"),
-            voteDownUrl: ruleBinding(\BookSource.ruleReview, "voteDownUrl"),
-            postReviewUrl: ruleBinding(\BookSource.ruleReview, "postReviewUrl"),
-            postQuoteUrl: ruleBinding(\BookSource.ruleReview, "postQuoteUrl"),
-            deleteUrl: ruleBinding(\BookSource.ruleReview, "deleteUrl")
+    func commentRuleBinding(_ keyPath: WritableKeyPath<CommentSpec, CayOperation?>) -> Binding<String> {
+        Binding(
+            get: {
+                guard let comments = source.comments else { return "" }
+                return comments[keyPath: keyPath]?.request?.urlString ?? ""
+            },
+            set: { newValue in
+                var comments = source.comments ?? CommentSpec()
+                var operation = comments[keyPath: keyPath] ?? CayOperation()
+                operation.request = newValue.isEmpty ? nil : .text(newValue)
+                comments[keyPath: keyPath] = newValue.isEmpty ? nil : operation
+                source.comments = comments
+            }
         )
     }
 }

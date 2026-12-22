@@ -36,6 +36,11 @@ nonisolated enum CayAutomation {
         ProcessInfo.processInfo.environment["CAY_AUTOMATION_FORMATS"]
     }
 
+    /// 云端模拟器视觉核验：主题导入后停在设置页供截图。
+    nonisolated static var stayInSettings: Bool {
+        ProcessInfo.processInfo.environment["CAY_AUTOMATION_STAY_SETTINGS"] == "1"
+    }
+
     /// 自动化结论汇总（供 dump 采集）。
     nonisolated(unsafe) static var report: [String: String] = [:]
 
@@ -136,6 +141,19 @@ nonisolated enum CayAutomation {
             await runLoginChecks(source)
         case "formats":
             await runFormatChecks()
+            if stayInSettings {
+                if let imported = AppThemeManager.shared.themes.first(where: { $0.name.contains("小新") }) {
+                    AppThemeManager.shared.currentThemeId = imported.id
+                    record("theme-preview-active", imported.name)
+                }
+                dumpReport()
+                for delay in [1.0, 3.0, 5.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        NotificationCenter.default.post(name: NSNotification.Name("cay.automation.settingsTab"), object: nil)
+                    }
+                }
+                return
+            }
         default:
             reportExploreFilter()
         }

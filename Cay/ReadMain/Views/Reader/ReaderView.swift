@@ -667,8 +667,11 @@ struct ReaderView: View {
         )
 
         if let source = vm.currentBookSource,
-           let reviewUrl = source.ruleReview?.reviewUrl,
-           !reviewUrl.isEmpty {
+           let comments = source.comments,
+           [comments.paragraphCounts, comments.paragraphList, comments.replies,
+            comments.hot, comments.chapter, comments.authorNote]
+            .compactMap({ $0?.request?.urlString })
+            .contains(where: { !$0.isEmpty }) {
             items.append(
                 ReaderMoreActionItem(
                     id: "review",

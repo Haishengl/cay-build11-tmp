@@ -38,10 +38,19 @@ struct ToastItem: Identifiable, Equatable {
     let isProgress: Bool
 
     init(message: String, level: ToastLevel, duration: TimeInterval, isProgress: Bool = false) {
-        self.message = message
+        self.message = Self.clean(message)
         self.level = level
         self.duration = duration
         self.isProgress = isProgress
+    }
+
+    private static func clean(_ text: String) -> String {
+        var result = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = result.last, last == "。" || last == "." {
+            result.removeLast()
+            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return result
     }
 
     static func == (lhs: ToastItem, rhs: ToastItem) -> Bool {

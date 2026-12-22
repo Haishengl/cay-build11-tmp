@@ -35,6 +35,7 @@ struct SettingsView: View {
             Group {
                 settingsList
                     .navigationTitle("设置")
+                    .navigationBarTitleDisplayMode(.inline)
             }
             .navigationDestination(for: SettingsRoute.self) { route in
                 settingsDestination(for: route)

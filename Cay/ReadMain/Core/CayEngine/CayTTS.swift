@@ -149,6 +149,7 @@ nonisolated struct TtsRequestPlan {
     var method: String
     var headers: [String: String]
     var body: Data?
+    var webSocketConfig: [String: Any]?
 }
 
 
@@ -165,6 +166,15 @@ nonisolated enum TtsUrlBuilder {
         if raw.hasPrefix("@js:") {
             let script = String(raw.dropFirst(4))
             raw = try evaluateJS(script: script, source: source, text: text, speed: speed)
+        }
+        if raw.hasPrefix("cayws:") {
+            let payload = String(raw.dropFirst(6))
+            guard let data = Data(base64Encoded: payload),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                throw ReadAloudError.badRule("cay.webSocket 配置解析失败")
+            }
+            return TtsRequestPlan(url: "", method: "GET", headers: [:], body: nil,
+                                  webSocketConfig: object)
         }
         let parts = splitConfig(raw)
         let urlPart = substituteURL(parts.url, source: source, text: text, speed: speed)
@@ -191,7 +201,8 @@ nonisolated enum TtsUrlBuilder {
             
             headers["Content-Type"] = bodyIsJSON ? "application/json" : "application/x-www-form-urlencoded"
         }
-        return TtsRequestPlan(url: urlPart, method: method, headers: headers, body: body)
+        return TtsRequestPlan(url: urlPart, method: method, headers: headers, body: body,
+                              webSocketConfig: nil)
     }
 
     
