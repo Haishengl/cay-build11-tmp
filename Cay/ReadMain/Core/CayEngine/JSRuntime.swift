@@ -1538,7 +1538,10 @@ nonisolated final class JSRuntime: JSEvaluating {
             open: function (name, url, title, origin) { return host("cay.native.open", String(name), url || null, title || null, origin || null); },
             openUrl: function (url) { return host("cay.native.open", "url", String(url), null, null); },
             showPhoto: function (src) { return host("cay.native.showPhoto", String(src)); },
-            showBrowser: function (url, html, preloadJs, config) { return host("cay.webview.open", { url: String(url), html: html || null, js: preloadJs || null, config: config || null }); },
+            showBrowser: function (url, html, preloadJs, config) { return host("cay.webview.open", { url: String(url), html: html || null, js: preloadJs || null, config: config || null, title: (config && config.title) || null, until: (config && config.until) || null }); },
+            webview: {
+                open: function (opts) { return host("cay.webview.open", opts); }
+            },
             startBrowser: function (url, title, html) { return host("cay.native.startBrowser", String(url), String(title), html || null); },
             startBrowserAwait: function (url, title, refetchAfterSuccess, html) { return wrapResponse(host("cay.native.startBrowserAwait", String(url), String(title), !!refetchAfterSuccess, html || null)); },
             copyText: function (text) { return host("cay.native.copyText", String(text)); },

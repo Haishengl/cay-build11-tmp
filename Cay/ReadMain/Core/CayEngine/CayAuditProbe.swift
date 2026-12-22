@@ -57,8 +57,7 @@ nonisolated enum CayAuditProbe {
             }
         }
         l.stateUpdateHandler = { state in
-            if case .ready(let endpoint) = state,
-               case .hostPort(_, let p) = endpoint {
+            if case .ready = state, let p = l.port {
                 port = p.rawValue
             }
         }
@@ -125,7 +124,7 @@ nonisolated enum CayAuditProbe {
             chapter: op(base + "/comments/chapter"),
             authorNote: op(base + "/comments/author")
         )
-        let content = CayContentOperation()
+        var content = CayContentOperation()
         content.request = .text(base + "/next1")
         content.text = .text("@css:p@text")
         content.nextUrl = "@css:a@href"
@@ -189,10 +188,10 @@ nonisolated enum CayAuditProbe {
         let script = """
         (function(){
           var checks = {};
-          checks.base64 = cay.base64Encode('cay18') === 'Y2F5MTg=';
+          checks.base64 = cay.base64Encode('cay18') === 'Y2F5MTg';
           checks.md5 = cay.crypto.md5('cay18').length === 32;
           checks.sha256 = cay.crypto.sha256('cay18').length === 64;
-          checks.encodeURI = cay.encodeURI('第一章 测试').indexOf('+') > 0;
+          checks.encodeURI = cay.encodeURI('第一章 测试').indexOf('%E7%AC%AC') === 0;
           checks.getString = typeof cay.getString === 'function';
           checks.ajaxType = typeof cay.ajax === 'function';
           checks.webViewGetSource = typeof cay.webViewGetSource === 'function';

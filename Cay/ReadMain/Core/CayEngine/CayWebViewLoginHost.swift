@@ -136,7 +136,15 @@ nonisolated final class CayWebViewLoginHost: NSObject, WebViewHost, @unchecked S
             }
             #endif
             if untilCookie != nil {
-                cookieCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                #if DEBUG
+                let cookieFirstDelay = Double(ProcessInfo.processInfo.environment["CAY_AUTOMATION_WEBVIEW_COOKIE_DELAY_MS"] ?? "") ?? 0
+                #else
+                let cookieFirstDelay: Double = 0
+                #endif
+                cookieCheckTimer = Timer.scheduledTimer(
+                    withTimeInterval: cookieFirstDelay > 0 ? cookieFirstDelay / 1000.0 : 0.5,
+                    repeats: true
+                ) { [weak self] _ in
                     self?.checkCookies()
                 }
             }

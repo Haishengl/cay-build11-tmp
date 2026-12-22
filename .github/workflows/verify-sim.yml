@@ -213,6 +213,7 @@ jobs:
           sleep 1
           SIMCTL_CHILD_CAY_AUTOMATION=audit \
           SIMCTL_CHILD_CAY_AUTOMATION_WEBVIEW_AUTO_CLOSE_MS=4000 \
+          SIMCTL_CHILD_CAY_AUTOMATION_WEBVIEW_COOKIE_DELAY_MS=2500 \
           SIMCTL_CHILD_CAY_AUTOMATION_REPORT="$HOME/cay-verify/report-audit.txt" \
             xcrun simctl launch "$UDID" "$BUNDLE_ID" > sim-console-audit.log 2>&1
           # 等登录弹窗信号，截图取证
